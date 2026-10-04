@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "durable": ["unpaired", "proofVerified", "trusted", "localReady", "backgroundReady", "revoked"],
+  "transient": ["discoverable", "pairingRequested", "qrPresented", "localSetupPending"],
+  "happyPath": [
+    ["unpaired", "startDiscovery", "discoverable"],
+    ["discoverable", "pairPresence", "pairingRequested"],
+    ["pairingRequested", "presentQR", "qrPresented"],
+    ["qrPresented", "verifyProof", "proofVerified"],
+    ["proofVerified", "commitTrust", "trusted"],
+    ["trusted", "beginLocalSetup", "localSetupPending"],
+    ["localSetupPending", "verifySetupAck", "localReady"],
+    ["localReady", "verifyBackground", "backgroundReady"]
+  ],
+  "transportOnly": ["bleConnected", "bleDisconnected", "tcpAccepted", "tcpUnavailable", "firestoreUnavailable", "fcmUnavailable", "networkLost"]
+}

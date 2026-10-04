@@ -1,0 +1,23 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "clipboardItems",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "pairingId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "timestamp",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

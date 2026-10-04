@@ -1,0 +1,667 @@
+// !$*UTF8*$!
+{
+	"archiveVersion" = "1";
+	"classes" = {
+	};
+	"objectVersion" = "77";
+	"objects" = {
+		"1026E2CEF3CDDD6B7B48361C" = {
+			"includeInIndex" = "1";
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.entitlements";
+			"path" = "CrossivaShare.entitlements";
+			"sourceTree" = "<group>";
+		};
+		"12C6B3E0D944ABA135040E76" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"EA4D5829D5462E0B8A83F9FE",
+			);
+			"isa" = "PBXFrameworksBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"1A458513451CEDFF522DE2FF" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+			);
+			"isa" = "PBXResourcesBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"358D963EB4C5F3612ECBAA2F" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"F25A5820E3F86D28E4C5E193",
+			);
+			"isa" = "PBXSourcesBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"3C55F8A04F3D3133055D5421" = {
+			"buildActionMask" = "2147483647";
+			"dstPath" = "";
+			"dstSubfolderSpec" = "13";
+			"files" = (
+				"665EC1862D7FF21F68B10660",
+			);
+			"isa" = "PBXCopyFilesBuildPhase";
+			"name" = "Embed App Extensions";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"3D4DE3B3AA9B2092AC5A8D23" = {
+			"buildConfigurationList" = "8A8418B63A0DB5672C8D8028";
+			"buildPhases" = (
+				"358D963EB4C5F3612ECBAA2F",
+				"12C6B3E0D944ABA135040E76",
+				"1A458513451CEDFF522DE2FF",
+			);
+			"buildRules" = (
+			);
+			"dependencies" = (
+			);
+			"isa" = "PBXNativeTarget";
+			"name" = "CrossivaShare";
+			"productName" = "CrossivaShare";
+			"productReference" = "8AEE0AB12CAD2A92D3973E76";
+			"productType" = "com.apple.product-type.app-extension";
+		};
+		"3F87326091A4D00463502911" = {
+			"includeInIndex" = "1";
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "SharedViewController.swift";
+			"sourceTree" = "<group>";
+		};
+		"56DE0A174AA06938F2EA5F5D" = {
+			"includeInIndex" = "1";
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.xml";
+			"path" = "Info.plist";
+			"sourceTree" = "<group>";
+		};
+		"665EC1862D7FF21F68B10660" = {
+			"fileRef" = "8AEE0AB12CAD2A92D3973E76";
+			"isa" = "PBXBuildFile";
+		};
+		"69C6A75976DE86CEF1383FBA" = {
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_ENTITLEMENTS" = "CrossivaShare/CrossivaShare.entitlements";
+				"CODE_SIGN_IDENTITY" = "Apple Development";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEVELOPMENT_TEAM" = "DSF8NBPNLP";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"INFOPLIST_FILE" = "CrossivaShare/Info.plist";
+				"MACOSX_DEPLOYMENT_TARGET" = "13.0";
+				"MARKETING_VERSION" = "3.0.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.singheverything.crossiva.share";
+				"PRODUCT_NAME" = "CrossivaShare";
+				"PROVISIONING_PROFILE_SPECIFIER" = "";
+				"SDKROOT" = "macosx";
+				"SWIFT_VERSION" = "5.0";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Release";
+		};
+		"6B0950D3D68DDB2B79648D95" = {
+			"children" = (
+				"56DE0A174AA06938F2EA5F5D",
+				"1026E2CEF3CDDD6B7B48361C",
+				"3F87326091A4D00463502911",
+			);
+			"isa" = "PBXGroup";
+			"path" = "CrossivaShare";
+			"sourceTree" = "<group>";
+		};
+		"8A8418B63A0DB5672C8D8028" = {
+			"buildConfigurations" = (
+				"69C6A75976DE86CEF1383FBA",
+				"B0C5AB8277FB83B00A8F11E5",
+			);
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+			"isa" = "XCConfigurationList";
+		};
+		"8AEE0AB12CAD2A92D3973E76" = {
+			"explicitFileType" = "wrapper.app-extension";
+			"includeInIndex" = "0";
+			"isa" = "PBXFileReference";
+			"path" = "CrossivaShare.appex";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"A845E6A730C90C3EC800B519" = {
+			"children" = (
+				"BE5E34C39BD00C8FE028E2FB",
+			);
+			"isa" = "PBXGroup";
+			"name" = "OS X";
+			"sourceTree" = "<group>";
+		};
+		"B0C5AB8277FB83B00A8F11E5" = {
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_ENTITLEMENTS" = "CrossivaShare/CrossivaShare.entitlements";
+				"CODE_SIGN_IDENTITY" = "Apple Development";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEVELOPMENT_TEAM" = "DSF8NBPNLP";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"INFOPLIST_FILE" = "CrossivaShare/Info.plist";
+				"MACOSX_DEPLOYMENT_TARGET" = "13.0";
+				"MARKETING_VERSION" = "3.0.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.singheverything.crossiva.share";
+				"PRODUCT_NAME" = "CrossivaShare";
+				"PROVISIONING_PROFILE_SPECIFIER" = "";
+				"SDKROOT" = "macosx";
+				"SWIFT_VERSION" = "5.0";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Debug";
+		};
+		"BE5E34C39BD00C8FE028E2FB" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "wrapper.framework";
+			"name" = "Cocoa.framework";
+			"path" = "System/Library/Frameworks/Cocoa.framework";
+			"sourceTree" = "SDKROOT";
+		};
+		"BF1CFB792E887C7500B7A454" = {
+			"children" = (
+				"BF1CFB842E887C7500B7A454",
+				"BF1CFB832E887C7500B7A454",
+				"BF94DD422EF29B7F0034A1B9",
+				"6B0950D3D68DDB2B79648D95",
+			);
+			"isa" = "PBXGroup";
+			"sourceTree" = "<group>";
+		};
+		"BF1CFB7A2E887C7500B7A454" = {
+			"attributes" = {
+				"BuildIndependentTargetsInParallel" = "1";
+				"LastSwiftUpdateCheck" = "2600";
+				"LastUpgradeCheck" = "2610";
+				"TargetAttributes" = {
+					"BF1CFB812E887C7500B7A454" = {
+						"CreatedOnToolsVersion" = "26.0";
+					};
+				};
+			};
+			"buildConfigurationList" = "BF1CFB7D2E887C7500B7A454";
+			"developmentRegion" = "en";
+			"hasScannedForEncodings" = "0";
+			"isa" = "PBXProject";
+			"knownRegions" = (
+				"en",
+				"Base",
+			);
+			"mainGroup" = "BF1CFB792E887C7500B7A454";
+			"minimizedProjectReferenceProxies" = "1";
+			"packageReferences" = (
+				"BFF6981B2EFD6C6B0037416F",
+				"BFF6982A2EFD70300037416F",
+				"BFE62CD42F34AF70009DE3D3",
+			);
+			"preferredProjectObjectVersion" = "77";
+			"productRefGroup" = "BF1CFB832E887C7500B7A454";
+			"projectDirPath" = "";
+			"projectRoot" = "";
+			"targets" = (
+				"BF1CFB812E887C7500B7A454",
+				"3D4DE3B3AA9B2092AC5A8D23",
+			);
+		};
+		"BF1CFB7D2E887C7500B7A454" = {
+			"buildConfigurations" = (
+				"BF1CFB8B2E887C7700B7A454",
+				"BF1CFB8C2E887C7700B7A454",
+			);
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+			"isa" = "XCConfigurationList";
+		};
+		"BF1CFB7E2E887C7500B7A454" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+			);
+			"isa" = "PBXSourcesBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"BF1CFB7F2E887C7500B7A454" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"BFE62CD62F34AF70009DE3D3",
+				"BFF698172EFD43C60037416F",
+				"BF3F450E2F4C9D9000DECBEE",
+				"BFF6981F2EFD6C6B0037416F",
+				"BFF6982C2EFD70300037416F",
+				"BF9C469E3031BCFC00A32E54",
+				"BFF698212EFD6C6B0037416F",
+				"BFF698232EFD6C6B0037416F",
+				"BFA1C0012F80000000C11C5A",
+			);
+			"isa" = "PBXFrameworksBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"BF1CFB802E887C7500B7A454" = {
+			"buildActionMask" = "2147483647";
+			"files" = (
+			);
+			"isa" = "PBXResourcesBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"BF1CFB812E887C7500B7A454" = {
+			"buildConfigurationList" = "BF1CFB8D2E887C7700B7A454";
+			"buildPhases" = (
+				"BF1CFB7E2E887C7500B7A454",
+				"BF1CFB7F2E887C7500B7A454",
+				"BF1CFB802E887C7500B7A454",
+				"3C55F8A04F3D3133055D5421",
+			);
+			"buildRules" = (
+			);
+			"dependencies" = (
+			);
+			"fileSystemSynchronizedGroups" = (
+				"BF1CFB842E887C7500B7A454",
+			);
+			"isa" = "PBXNativeTarget";
+			"name" = "Crossiva";
+			"packageProductDependencies" = (
+				"BFF6981E2EFD6C6B0037416F",
+				"BFF698202EFD6C6B0037416F",
+				"BFF698222EFD6C6B0037416F",
+				"BFA1C0022F80000000C11C5A",
+				"BFF6982B2EFD70300037416F",
+				"BFE62CD52F34AF70009DE3D3",
+				"BF3F450D2F4C9D9000DECBEE",
+				"BF9C469D3031BCFC00A32E54",
+			);
+			"productName" = "Crossiva";
+			"productReference" = "BF1CFB822E887C7500B7A454";
+			"productType" = "com.apple.product-type.application";
+		};
+		"BF1CFB822E887C7500B7A454" = {
+			"explicitFileType" = "wrapper.application";
+			"includeInIndex" = "0";
+			"isa" = "PBXFileReference";
+			"path" = "Crossiva.app";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"BF1CFB832E887C7500B7A454" = {
+			"children" = (
+				"BF1CFB822E887C7500B7A454",
+				"8AEE0AB12CAD2A92D3973E76",
+			);
+			"isa" = "PBXGroup";
+			"name" = "Products";
+			"sourceTree" = "<group>";
+		};
+		"BF1CFB842E887C7500B7A454" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Crossiva";
+			"sourceTree" = "<group>";
+		};
+		"BF1CFB8B2E887C7700B7A454" = {
+			"buildSettings" = {
+				"ALWAYS_SEARCH_USER_PATHS" = "NO";
+				"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS" = "YES";
+				"CLANG_ANALYZER_NONNULL" = "YES";
+				"CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION" = "YES_AGGRESSIVE";
+				"CLANG_CXX_LANGUAGE_STANDARD" = "gnu++20";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CLANG_ENABLE_OBJC_ARC" = "YES";
+				"CLANG_ENABLE_OBJC_WEAK" = "YES";
+				"CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING" = "YES";
+				"CLANG_WARN_BOOL_CONVERSION" = "YES";
+				"CLANG_WARN_COMMA" = "YES";
+				"CLANG_WARN_CONSTANT_CONVERSION" = "YES";
+				"CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS" = "YES";
+				"CLANG_WARN_DIRECT_OBJC_ISA_USAGE" = "YES_ERROR";
+				"CLANG_WARN_DOCUMENTATION_COMMENTS" = "YES";
+				"CLANG_WARN_EMPTY_BODY" = "YES";
+				"CLANG_WARN_ENUM_CONVERSION" = "YES";
+				"CLANG_WARN_INFINITE_RECURSION" = "YES";
+				"CLANG_WARN_INT_CONVERSION" = "YES";
+				"CLANG_WARN_NON_LITERAL_NULL_CONVERSION" = "YES";
+				"CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF" = "YES";
+				"CLANG_WARN_OBJC_LITERAL_CONVERSION" = "YES";
+				"CLANG_WARN_OBJC_ROOT_CLASS" = "YES_ERROR";
+				"CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER" = "YES";
+				"CLANG_WARN_RANGE_LOOP_ANALYSIS" = "YES";
+				"CLANG_WARN_STRICT_PROTOTYPES" = "YES";
+				"CLANG_WARN_SUSPICIOUS_MOVE" = "YES";
+				"CLANG_WARN_UNGUARDED_AVAILABILITY" = "YES_AGGRESSIVE";
+				"CLANG_WARN_UNREACHABLE_CODE" = "YES";
+				"CLANG_WARN__DUPLICATE_METHOD_MATCH" = "YES";
+				"COPY_PHASE_STRIP" = "NO";
+				"DEAD_CODE_STRIPPING" = "YES";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"ENABLE_STRICT_OBJC_MSGSEND" = "YES";
+				"ENABLE_TESTABILITY" = "YES";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"GCC_C_LANGUAGE_STANDARD" = "gnu17";
+				"GCC_DYNAMIC_NO_PIC" = "NO";
+				"GCC_NO_COMMON_BLOCKS" = "YES";
+				"GCC_OPTIMIZATION_LEVEL" = "0";
+				"GCC_PREPROCESSOR_DEFINITIONS" = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				"GCC_WARN_64_TO_32_BIT_CONVERSION" = "YES";
+				"GCC_WARN_ABOUT_RETURN_TYPE" = "YES_ERROR";
+				"GCC_WARN_UNDECLARED_SELECTOR" = "YES";
+				"GCC_WARN_UNINITIALIZED_AUTOS" = "YES_AGGRESSIVE";
+				"GCC_WARN_UNUSED_FUNCTION" = "YES";
+				"GCC_WARN_UNUSED_VARIABLE" = "YES";
+				"LOCALIZATION_PREFERS_STRING_CATALOGS" = "YES";
+				"MACOSX_DEPLOYMENT_TARGET" = "26.0";
+				"MTL_ENABLE_DEBUG_INFO" = "INCLUDE_SOURCE";
+				"MTL_FAST_MATH" = "YES";
+				"ONLY_ACTIVE_ARCH" = "YES";
+				"SDKROOT" = "macosx";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG $(inherited)";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Debug";
+		};
+		"BF1CFB8C2E887C7700B7A454" = {
+			"buildSettings" = {
+				"ALWAYS_SEARCH_USER_PATHS" = "NO";
+				"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS" = "YES";
+				"CLANG_ANALYZER_NONNULL" = "YES";
+				"CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION" = "YES_AGGRESSIVE";
+				"CLANG_CXX_LANGUAGE_STANDARD" = "gnu++20";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CLANG_ENABLE_OBJC_ARC" = "YES";
+				"CLANG_ENABLE_OBJC_WEAK" = "YES";
+				"CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING" = "YES";
+				"CLANG_WARN_BOOL_CONVERSION" = "YES";
+				"CLANG_WARN_COMMA" = "YES";
+				"CLANG_WARN_CONSTANT_CONVERSION" = "YES";
+				"CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS" = "YES";
+				"CLANG_WARN_DIRECT_OBJC_ISA_USAGE" = "YES_ERROR";
+				"CLANG_WARN_DOCUMENTATION_COMMENTS" = "YES";
+				"CLANG_WARN_EMPTY_BODY" = "YES";
+				"CLANG_WARN_ENUM_CONVERSION" = "YES";
+				"CLANG_WARN_INFINITE_RECURSION" = "YES";
+				"CLANG_WARN_INT_CONVERSION" = "YES";
+				"CLANG_WARN_NON_LITERAL_NULL_CONVERSION" = "YES";
+				"CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF" = "YES";
+				"CLANG_WARN_OBJC_LITERAL_CONVERSION" = "YES";
+				"CLANG_WARN_OBJC_ROOT_CLASS" = "YES_ERROR";
+				"CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER" = "YES";
+				"CLANG_WARN_RANGE_LOOP_ANALYSIS" = "YES";
+				"CLANG_WARN_STRICT_PROTOTYPES" = "YES";
+				"CLANG_WARN_SUSPICIOUS_MOVE" = "YES";
+				"CLANG_WARN_UNGUARDED_AVAILABILITY" = "YES_AGGRESSIVE";
+				"CLANG_WARN_UNREACHABLE_CODE" = "YES";
+				"CLANG_WARN__DUPLICATE_METHOD_MATCH" = "YES";
+				"COPY_PHASE_STRIP" = "NO";
+				"DEAD_CODE_STRIPPING" = "YES";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf-with-dsym";
+				"ENABLE_NS_ASSERTIONS" = "NO";
+				"ENABLE_STRICT_OBJC_MSGSEND" = "YES";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"GCC_C_LANGUAGE_STANDARD" = "gnu17";
+				"GCC_NO_COMMON_BLOCKS" = "YES";
+				"GCC_WARN_64_TO_32_BIT_CONVERSION" = "YES";
+				"GCC_WARN_ABOUT_RETURN_TYPE" = "YES_ERROR";
+				"GCC_WARN_UNDECLARED_SELECTOR" = "YES";
+				"GCC_WARN_UNINITIALIZED_AUTOS" = "YES_AGGRESSIVE";
+				"GCC_WARN_UNUSED_FUNCTION" = "YES";
+				"GCC_WARN_UNUSED_VARIABLE" = "YES";
+				"LOCALIZATION_PREFERS_STRING_CATALOGS" = "YES";
+				"MACOSX_DEPLOYMENT_TARGET" = "26.0";
+				"MTL_ENABLE_DEBUG_INFO" = "NO";
+				"MTL_FAST_MATH" = "YES";
+				"SDKROOT" = "macosx";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
+				"SWIFT_COMPILATION_MODE" = "wholemodule";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Release";
+		};
+		"BF1CFB8D2E887C7700B7A454" = {
+			"buildConfigurations" = (
+				"BF1CFB8E2E887C7700B7A454",
+				"BF1CFB8F2E887C7700B7A454",
+			);
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+			"isa" = "XCConfigurationList";
+		};
+		"BF1CFB8E2E887C7700B7A454" = {
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
+				"AUTOMATION_APPLE_EVENTS" = "NO";
+				"CODE_SIGN_ENTITLEMENTS" = "Crossiva/Crossiva.entitlements";
+				"CODE_SIGN_IDENTITY" = "Apple Development";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"COMBINE_HIDPI_IMAGES" = "YES";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEAD_CODE_STRIPPING" = "YES";
+				"DEVELOPMENT_TEAM" = "DSF8NBPNLP";
+				"ENABLE_APP_SANDBOX" = "YES";
+				"ENABLE_HARDENED_RUNTIME" = "YES";
+				"ENABLE_INCOMING_NETWORK_CONNECTIONS" = "YES";
+				"ENABLE_OUTGOING_NETWORK_CONNECTIONS" = "YES";
+				"ENABLE_PREVIEWS" = "YES";
+				"ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY" = "NO";
+				"ENABLE_USER_SELECTED_FILES" = "readwrite";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_FILE" = "Crossiva/Info.plist";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Crossiva";
+				"INFOPLIST_KEY_NSAccessibilityUsageDescription" = "Crossiva needs Accessibility access to detect when you copy text so it can instantly sync to your Android device.";
+				"INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription" = "Crossiva uses Bluetooth to discover and pair securely with your Android device on the local network.";
+				"INFOPLIST_KEY_NSHumanReadableCopyright" = "SinghEverything";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				"MACOSX_DEPLOYMENT_TARGET" = "14.6";
+				"MARKETING_VERSION" = "3.0.0";
+				"OTHER_LDFLAGS" = (
+					"-Xlinker",
+					"-interposable",
+				);
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.singheverything.crossiva";
+				"PRODUCT_NAME" = "Crossiva";
+				"PROVISIONING_PROFILE_SPECIFIER" = "";
+				"REGISTER_APP_GROUPS" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_JIT" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY" = "YES";
+				"RUNTIME_EXCEPTION_DEBUGGING_TOOL" = "NO";
+				"RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION" = "NO";
+				"RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION" = "YES";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
+				"SWIFT_APPROACHABLE_CONCURRENCY" = "YES";
+				"SWIFT_DEFAULT_ACTOR_ISOLATION" = "MainActor";
+				"SWIFT_EMIT_LOC_STRINGS" = "YES";
+				"SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY" = "YES";
+				"SWIFT_VERSION" = "5.0";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Debug";
+		};
+		"BF1CFB8F2E887C7700B7A454" = {
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
+				"AUTOMATION_APPLE_EVENTS" = "NO";
+				"CODE_SIGN_ENTITLEMENTS" = "Crossiva/Crossiva.entitlements";
+				"CODE_SIGN_IDENTITY" = "Apple Development";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"COMBINE_HIDPI_IMAGES" = "YES";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEAD_CODE_STRIPPING" = "YES";
+				"DEVELOPMENT_TEAM" = "DSF8NBPNLP";
+				"ENABLE_APP_SANDBOX" = "YES";
+				"ENABLE_HARDENED_RUNTIME" = "YES";
+				"ENABLE_INCOMING_NETWORK_CONNECTIONS" = "YES";
+				"ENABLE_OUTGOING_NETWORK_CONNECTIONS" = "YES";
+				"ENABLE_PREVIEWS" = "YES";
+				"ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY" = "NO";
+				"ENABLE_USER_SELECTED_FILES" = "readwrite";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_FILE" = "Crossiva/Info.plist";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "Crossiva";
+				"INFOPLIST_KEY_NSAccessibilityUsageDescription" = "Crossiva needs Accessibility access to detect when you copy text so it can instantly sync to your Android device.";
+				"INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription" = "Crossiva uses Bluetooth to discover and pair securely with your Android device on the local network.";
+				"INFOPLIST_KEY_NSHumanReadableCopyright" = "SinghEverything";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				"MACOSX_DEPLOYMENT_TARGET" = "14.6";
+				"MARKETING_VERSION" = "3.0.0";
+				"OTHER_LDFLAGS" = "";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.singheverything.crossiva";
+				"PRODUCT_NAME" = "Crossiva";
+				"PROVISIONING_PROFILE_SPECIFIER" = "";
+				"REGISTER_APP_GROUPS" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_JIT" = "YES";
+				"RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY" = "YES";
+				"RUNTIME_EXCEPTION_DEBUGGING_TOOL" = "NO";
+				"RUNTIME_EXCEPTION_DISABLE_EXECUTABLE_PAGE_PROTECTION" = "NO";
+				"RUNTIME_EXCEPTION_DISABLE_LIBRARY_VALIDATION" = "YES";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
+				"SWIFT_APPROACHABLE_CONCURRENCY" = "YES";
+				"SWIFT_DEFAULT_ACTOR_ISOLATION" = "MainActor";
+				"SWIFT_EMIT_LOC_STRINGS" = "YES";
+				"SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY" = "YES";
+				"SWIFT_VERSION" = "5.0";
+			};
+			"isa" = "XCBuildConfiguration";
+			"name" = "Release";
+		};
+		"BF3F450D2F4C9D9000DECBEE" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseMessaging";
+		};
+		"BF3F450E2F4C9D9000DECBEE" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BF3F450D2F4C9D9000DECBEE";
+		};
+		"BF94DD422EF29B7F0034A1B9" = {
+			"children" = (
+				"BF94DD432EF29B7F0034A1B9",
+				"A845E6A730C90C3EC800B519",
+			);
+			"isa" = "PBXGroup";
+			"name" = "Frameworks";
+			"sourceTree" = "<group>";
+		};
+		"BF94DD432EF29B7F0034A1B9" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "wrapper.framework";
+			"name" = "Security.framework";
+			"path" = "System/Library/Frameworks/Security.framework";
+			"sourceTree" = "SDKROOT";
+		};
+		"BF9C469D3031BCFC00A32E54" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseCrashlytics";
+		};
+		"BF9C469E3031BCFC00A32E54" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BF9C469D3031BCFC00A32E54";
+		};
+		"BFA1C0012F80000000C11C5A" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFA1C0022F80000000C11C5A";
+		};
+		"BFA1C0022F80000000C11C5A" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseAuth";
+		};
+		"BFE62CD42F34AF70009DE3D3" = {
+			"isa" = "XCRemoteSwiftPackageReference";
+			"repositoryURL" = "https://github.com/markiv/SwiftUI-Shimmer.git";
+			"requirement" = {
+				"kind" = "upToNextMajorVersion";
+				"minimumVersion" = "1.5.1";
+			};
+		};
+		"BFE62CD52F34AF70009DE3D3" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFE62CD42F34AF70009DE3D3";
+			"productName" = "Shimmer";
+		};
+		"BFE62CD62F34AF70009DE3D3" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFE62CD52F34AF70009DE3D3";
+		};
+		"BFF698172EFD43C60037416F" = {
+			"fileRef" = "BF94DD432EF29B7F0034A1B9";
+			"isa" = "PBXBuildFile";
+		};
+		"BFF6981B2EFD6C6B0037416F" = {
+			"isa" = "XCRemoteSwiftPackageReference";
+			"repositoryURL" = "https://github.com/firebase/firebase-ios-sdk.git";
+			"requirement" = {
+				"kind" = "upToNextMajorVersion";
+				"minimumVersion" = "12.7.0";
+			};
+		};
+		"BFF6981E2EFD6C6B0037416F" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseCore";
+		};
+		"BFF6981F2EFD6C6B0037416F" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFF6981E2EFD6C6B0037416F";
+		};
+		"BFF698202EFD6C6B0037416F" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseDatabase";
+		};
+		"BFF698212EFD6C6B0037416F" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFF698202EFD6C6B0037416F";
+		};
+		"BFF698222EFD6C6B0037416F" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6981B2EFD6C6B0037416F";
+			"productName" = "FirebaseFirestore";
+		};
+		"BFF698232EFD6C6B0037416F" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFF698222EFD6C6B0037416F";
+		};
+		"BFF6982A2EFD70300037416F" = {
+			"isa" = "XCRemoteSwiftPackageReference";
+			"repositoryURL" = "https://github.com/airbnb/lottie-ios.git";
+			"requirement" = {
+				"kind" = "upToNextMajorVersion";
+				"minimumVersion" = "4.5.2";
+			};
+		};
+		"BFF6982B2EFD70300037416F" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "BFF6982A2EFD70300037416F";
+			"productName" = "Lottie";
+		};
+		"BFF6982C2EFD70300037416F" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "BFF6982B2EFD70300037416F";
+		};
+		"EA4D5829D5462E0B8A83F9FE" = {
+			"fileRef" = "BE5E34C39BD00C8FE028E2FB";
+			"isa" = "PBXBuildFile";
+		};
+		"F25A5820E3F86D28E4C5E193" = {
+			"fileRef" = "3F87326091A4D00463502911";
+			"isa" = "PBXBuildFile";
+		};
+	};
+	"rootObject" = "BF1CFB7A2E887C7500B7A454";
+}

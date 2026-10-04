@@ -1,0 +1,28 @@
+# Normalize repository text files
+* text=auto
+
+# Unix source/config files
+*.kt text eol=lf
+*.kts text eol=lf
+*.swift text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+*.properties text eol=lf
+
+# Windows scripts remain CRLF in working trees
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.icns binary
+*.jar binary
+*.zip binary

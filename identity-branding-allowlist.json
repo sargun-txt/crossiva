@@ -1,0 +1,334 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "path": "CROSSIVA_IDENTITY_MIGRATION.md",
+      "line_sha256": "2ab82008d133c1044bf8717da3239212fb06fe24f2292d039499b176ce792e40",
+      "count": 1,
+      "category": "historical",
+      "reason": "Requested explicit before/after migration inventory and compatibility justification."
+    },
+    {
+      "path": "CROSSIVA_IDENTITY_MIGRATION.md",
+      "line_sha256": "8dbdc345ae46bcec33f69b3211134de038b8872f24a92db075f7f07cc07acf88",
+      "count": 1,
+      "category": "historical",
+      "reason": "Requested explicit before/after migration inventory and compatibility justification."
+    },
+    {
+      "path": "CROSSIVA_IDENTITY_MIGRATION.md",
+      "line_sha256": "bb654783c8d0cb434d2c3c915dd45ff84b40d89def72337edc603eebfd2a5b7e",
+      "count": 1,
+      "category": "historical",
+      "reason": "Requested explicit before/after migration inventory and compatibility justification."
+    },
+    {
+      "path": "CROSSIVA_IDENTITY_MIGRATION.md",
+      "line_sha256": "f5a3392a649a8549b75c1d82c33df24de2803f6f3e8b9f4c8860e4456e560995",
+      "count": 1,
+      "category": "historical",
+      "reason": "Requested explicit before/after migration inventory and compatibility justification."
+    },
+    {
+      "path": "CROSSIVA_PRODUCT_UX_SPEC.md",
+      "line_sha256": "f446d5d51405d63b76bacf7bf2e3c2c3c1e4389af0ae97a8ce8a52ef00498992",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "NOTICE",
+      "line_sha256": "277436e34ef9f75b58e29ebf9ed5fffb486fd6683ba879713a5454abd1b6dafd",
+      "count": 1,
+      "category": "legal",
+      "reason": "Required upstream provenance and MIT attribution."
+    },
+    {
+      "path": "OTP_SOURCE_DIAGNOSIS.md",
+      "line_sha256": "7aa72c5d57e3a0213f33501e994bf59210899d832c359d2d33fabbc7ce741465",
+      "count": 1,
+      "category": "migration",
+      "reason": "Legacy source application identities explicitly excluded in OTP-source compatibility regressions."
+    },
+    {
+      "path": "android/app/src/main/assets/ThirdPartyNotices.md",
+      "line_sha256": "277436e34ef9f75b58e29ebf9ed5fffb486fd6683ba879713a5454abd1b6dafd",
+      "count": 1,
+      "category": "legal",
+      "reason": "Required upstream provenance and MIT attribution."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/BleControlProtocol.kt",
+      "line_sha256": "568bb406a9210ffd46f8a8f68a617a67e2abe0857d68c9c8c6f1e758ec7e22c2",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/BleControlProtocol.kt",
+      "line_sha256": "6c204bf8f5db0e4d5fa605498393cbbd8a1f6d6ac823c8bb28c613baf211786f",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/CloudPairingAuth.kt",
+      "line_sha256": "e8ecb2d209925368490cba4da3dc3f8627a5dabb6295c2e3968de15317375c16",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/CloudPairingAuth.kt",
+      "line_sha256": "e9cde1d9521c1441a49b363c5583b16df47c01f697e247b9c609e0194b73b98f",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/FirestoreManager.kt",
+      "line_sha256": "2a6c4405c6a550dad12df346635ed02a19c9fee75d2b2f679052e39b46307e28",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/LegacyPreferenceMigration.kt",
+      "line_sha256": "1ec0cfb806ca9821b3666a66f16f5279aaeb45a01954367bc78ed9db6fdae988",
+      "count": 1,
+      "category": "migration",
+      "reason": "Exact legacy identifier used only for validated persisted-state import."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/LegacyPreferenceMigration.kt",
+      "line_sha256": "6f96e838ddac7d75d714beee893c6964cb8032a40a26d52167acb7f181d0766a",
+      "count": 1,
+      "category": "migration",
+      "reason": "Exact legacy identifier used only for validated persisted-state import."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/LegacyPreferenceMigration.kt",
+      "line_sha256": "ae6fb87c15948e3519e4dff5468da0f754e0bb976c81cb33573d1c183c932552",
+      "count": 1,
+      "category": "migration",
+      "reason": "Exact legacy identifier used only for validated persisted-state import."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/TcpFrameProtocol.kt",
+      "line_sha256": "92f340a94f07ede93dd876d19de5420eb6a775d37ce9162de82147dde2b34b6c",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/main/java/com/singheverything/crossiva/TcpFrameProtocol.kt",
+      "line_sha256": "abbc160e81193a28de6d4e74609fb6be1a9c7b776ba61b18e77d1f7dd6aa60f4",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "android/app/src/test/java/com/singheverything/crossiva/OTPNotificationSourceTest.kt",
+      "line_sha256": "3a1182d9890bee5e52a9d9d8822cd4d7136bbab6b85bd734b2db02ac63e882a9",
+      "count": 1,
+      "category": "migration",
+      "reason": "Legacy source application identities explicitly excluded in OTP-source compatibility regressions."
+    },
+    {
+      "path": "firebase/firestore.rules",
+      "line_sha256": "f14c3eac67d601987d96273c22b802da3107842cad0701bfc9457b82f9bd9516",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/BleControlProtocol.swift",
+      "line_sha256": "312cec3b0f14c16caf2831dcef2be0609d7f8609637b9c0ec02876e95ca4e4c1",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/BleControlProtocol.swift",
+      "line_sha256": "be072743885ed624575ebc610c1f42df3c0630e5fd87f1cd6aaed06b529679a7",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/CloudPairingAuth.swift",
+      "line_sha256": "2b2c3fe4473cd812161acf2bc116026e15c8b5ba0771ac09837040faf71ad169",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/CloudPairingAuth.swift",
+      "line_sha256": "7cc83a19491f59a83dd16c874d3d24d73d079ca757afaff3bc8a24e4c3f0a7aa",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/CrossivaServer.swift",
+      "line_sha256": "5387ae71b4406f4e5eaefdeaf2bd2f6c1eb31fe0c95c9b40167cefe12a01d411",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/LegacyDefaultsMigration.swift",
+      "line_sha256": "1256dad68215fe28363a9f80fdabe17aad8a27697ffd5a1c5f37a6a6624e08d5",
+      "count": 1,
+      "category": "migration",
+      "reason": "Exact legacy identifier used only for validated persisted-state import."
+    },
+    {
+      "path": "mac/Crossiva/QRCodeGenerator.swift",
+      "line_sha256": "abb8731272cb507ebaadf9d2a2d2f64e2290a5cd9b2039379758ce842eccc105",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/SecureIdentityMigration.swift",
+      "line_sha256": "c77463c438612fcc72cd1f91d1c30d45cbc14a05f70d9daa3fc17d0df54426b3",
+      "count": 1,
+      "category": "migration",
+      "reason": "Exact legacy identifier used only for validated persisted-state import."
+    },
+    {
+      "path": "mac/Crossiva/TcpFrameProtocol.swift",
+      "line_sha256": "53ae416b71226ab7a1ba1973e9e5c12aa769e4cd7a4d16357edc7447fa0cdf92",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/TcpFrameProtocol.swift",
+      "line_sha256": "7d93f16fccf3ff1c3d606f0d6c5c15fbbcf578e7125e421f37234b1b595be0a3",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "mac/Crossiva/ThirdPartyNotices.md",
+      "line_sha256": "277436e34ef9f75b58e29ebf9ed5fffb486fd6683ba879713a5454abd1b6dafd",
+      "count": 1,
+      "category": "legal",
+      "reason": "Required upstream provenance and MIT attribution."
+    },
+    {
+      "path": "protocol/generate_ble_v2_vectors.py",
+      "line_sha256": "2c26b883a3e4e0e68b6b64f2c7dd59896a8673e4ce671c00d1cddfa39b7d451a",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_ble_v2_vectors.py",
+      "line_sha256": "2f6d7910d3bb00ae7a5ce52d68984bd2be9eb97c57d01e3870c2a71a84702d72",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_ble_v2_vectors.py",
+      "line_sha256": "db3f0b97d3c0d9dcc1df522741eab7d6b3ea78fe6a767080ae92361efbc9744e",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_firestore_pairing_vectors.py",
+      "line_sha256": "0bb8ed470395c86cff19910e2cab679aba427d21b70ed9d8780ef600c4fc2d16",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_firestore_pairing_vectors.py",
+      "line_sha256": "aa737d8491537b8d04dd989e444aa0de2c3ed9f7ac48a7049064898aa370dcd4",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_firestore_pairing_vectors.py",
+      "line_sha256": "b09645172d78dd4ba53269879e0f8a2e58a9747aa49db68bf47f6f8895387700",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_firestore_pairing_vectors.py",
+      "line_sha256": "e1dbef39e241bbaae595a553b1d9acc79549bc117ebe3632a8f4530880a004ac",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_tcp_v2_vectors.py",
+      "line_sha256": "39d77010cedc1eb98c168bdcebf41ab2cc16acea1188a7a56f8fff4fdcb5248a",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "protocol/generate_tcp_v2_vectors.py",
+      "line_sha256": "71ea3b316bef369b6950bc29f38a4520a7b93f93b02db3e64ab92098c3533934",
+      "count": 1,
+      "category": "protocol",
+      "reason": "Existing authenticated wire/QR interoperability constant; changing it would break compatibility."
+    },
+    {
+      "path": "tools/check_branding.py",
+      "line_sha256": "08c88388fdf2a4bb097f7bacac46c616d23674b89925c6acd40f788944bcf37a",
+      "count": 1,
+      "category": "historical",
+      "reason": "Detector or negative regression fixture must name the prohibited historical product."
+    },
+    {
+      "path": "tools/migrate_xcode_identity.swift",
+      "line_sha256": "d5374c0f38dc523967ebd40efbd86b47e65e8fabad5888ef996b437b234ab3c9",
+      "count": 1,
+      "category": "migration",
+      "reason": "One-time idempotent parsed Xcode project identity migration."
+    },
+    {
+      "path": "tools/test_identity_scan.py",
+      "line_sha256": "5a8d6e22ed0679aec520cca837573bf30bc04f5a94f37012e33269bc54ff31e2",
+      "count": 1,
+      "category": "historical",
+      "reason": "Detector or negative regression fixture must name the prohibited historical product."
+    },
+    {
+      "path": "tools/test_identity_scan.py",
+      "line_sha256": "a141375281685e82fd70fe1778721ed0f4084a729bc72827f38543beec91041e",
+      "count": 1,
+      "category": "historical",
+      "reason": "Detector or negative regression fixture must name the prohibited historical product."
+    },
+    {
+      "path": "tools/test_identity_scan.py",
+      "line_sha256": "a515bef02116511921ea09c81071a0ceb84f35582178351a27fe4c2b421c8964",
+      "count": 1,
+      "category": "historical",
+      "reason": "Detector or negative regression fixture must name the prohibited historical product."
+    },
+    {
+      "path": "tools/test_identity_scan.py",
+      "line_sha256": "d94f44d722b5a2302caeb3139e0cc53702ed87f5d24063e745eceb10eb9159b9",
+      "count": 1,
+      "category": "historical",
+      "reason": "Detector or negative regression fixture must name the prohibited historical product."
+    },
+    {
+      "path": "tools/test_identity_scan.py",
+      "line_sha256": "551bdd1938a252afc9712f315768ac7f60bf966eec74df101c43e555fc3fcd3b",
+      "count": 1,
+      "category": "historical",
+      "reason": "Negative binary-resource regression must name the prohibited historical product."
+    }
+  ]
+}
