@@ -2,6 +2,11 @@ package com.singheverything.crossiva.transfer
 
 import com.singheverything.crossiva.NegotiatedCapabilities
 import com.singheverything.crossiva.TrustPhase
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaErrors
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaException
+import com.singheverything.crossiva.domain.SafeValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -63,7 +68,10 @@ sealed class OutgoingItem(val kind: ContentKind) {
     }
 }
 
-enum class WakeReason(val wire: String) { TRANSFER("transfer") }
+enum class WakeReason(val wire: String) : com.singheverything.crossiva.domain.LogToken {
+    TRANSFER("transfer");
+    override val logToken: String get() = wire
+}
 
 /** The only information a cloud wake may carry. There is deliberately no content field. */
 data class WakeRequest(val peerRef: String, val reason: WakeReason)
@@ -86,7 +94,7 @@ interface PayloadListener {
 
 /**
  * Local link: BLE may assist endpoint discovery/control, but [send] must use authenticated
- * TCP v2 only. Implementations throw [TransferException] with a domain failure.
+ * TCP v2 only. Implementations throw [CrossivaException] with a domain failure.
  */
 interface PeerLinkPort {
     suspend fun resolveEndpoint(peer: PeerRef, item: OutgoingItem): PeerEndpoint?
@@ -142,7 +150,8 @@ class PeerTransportCoordinator(
         val job: Job
         synchronized(startLock) {
             dedupe.existing(key)?.let { existing ->
-                logger.log("TRANSFER_DUPLICATE_SUPPRESSED id=${TransferJournal.shortId(existing)}")
+                logger.event(CrossivaEvent.TRANSFER_DUPLICATE_SUPPRESSED, "id" to SafeValue.id(existing),
+                    "code" to SafeValue.of(CrossivaError.DUPLICATE_SUPPRESSED), "kind" to SafeValue.of(item.kind))
                 return SendTicket(existing, duplicate = true)
             }
             created = journal.createOutbound(peer.journalRef, item.kind, item.declaredSize)
@@ -171,12 +180,12 @@ class PeerTransportCoordinator(
      */
     fun onTrustChanged(phase: TrustPhase) {
         if (phase.isTrusted) return
-        val code = if (phase == TrustPhase.REVOKED) TransferFailure.PEER_REVOKED else TransferFailure.PEER_UNTRUSTED
+        val code = if (phase == TrustPhase.REVOKED) CrossivaError.PEER_REVOKED else CrossivaError.PEER_UNTRUSTED
         dedupe.clear()
         for (record in journal.active()) {
             revokedIds += record.transferId
             journal.transition(record.transferId, TransferState.FAILED, "trust_${phase.name.lowercase()}", code)
-            jobs[record.transferId]?.cancel(CancellationException(code.wire))
+            jobs[record.transferId]?.cancel(CancellationException(code.code))
         }
     }
 
@@ -201,11 +210,12 @@ class PeerTransportCoordinator(
                 }
                 throw e as? CancellationException ?: CancellationException("cancelled")
             }
-            if (e is TransferException) fail(id, e.failure, e.detail) else fail(id, TransferFailure.UNKNOWN, e.javaClass.simpleName)
+            // Ports should throw CrossivaException; anything else is still mapped, never surfaced raw.
+            fail(id, CrossivaErrors.from(e), CrossivaErrors.detail(e))
         }
     }
 
-    private fun fail(id: String, failure: TransferFailure, reason: String) {
+    private fun fail(id: String, failure: CrossivaError, reason: String) {
         if (journal.get(id)?.state?.isTerminal == false) journal.transition(id, TransferState.FAILED, reason, failure)
         releaseDedupe(id)
     }
@@ -218,22 +228,22 @@ class PeerTransportCoordinator(
     private fun step(id: String, to: TransferState, reason: String, transport: DataTransport? = null) {
         if (id in revokedIds) throw CancellationException("revoked")
         journal.transition(id, to, reason, transport = transport)
-            ?: throw TransferException(TransferFailure.UNKNOWN, "illegal_transition")
+            ?: throw CrossivaException(CrossivaError.UNKNOWN, "illegal_transition")
     }
 
     private fun ensureTrusted() {
         val phase = trust.phase()
-        if (phase == TrustPhase.REVOKED) throw TransferException(TransferFailure.PEER_REVOKED)
-        if (!phase.isTrusted) throw TransferException(TransferFailure.PEER_UNTRUSTED)
+        if (phase == TrustPhase.REVOKED) throw CrossivaException(CrossivaError.PEER_REVOKED)
+        if (!phase.isTrusted) throw CrossivaException(CrossivaError.PEER_UNTRUSTED)
     }
 
     private suspend fun execute(id: String, item: OutgoingItem, peer: PeerRef) {
         step(id, TransferState.VALIDATING, "start")
         TransferGates.preflight(trust.phase(), trust.keyAvailable(), policy.allows(item))
-            ?.let { throw TransferException(it) }
+            ?.let { throw CrossivaException(it) }
         // Fail fast on known-unsupported items before waking or contacting the peer.
         capabilities.negotiated(peer)?.let { known ->
-            TransferGates.capabilityGate(known, item.kind, item.declaredSize)?.let { throw TransferException(it) }
+            TransferGates.capabilityGate(known, item.kind, item.declaredSize)?.let { throw CrossivaException(it) }
         }
 
         var attempt = 1
@@ -249,25 +259,26 @@ class PeerTransportCoordinator(
                 if (negotiated == null) {
                     step(id, TransferState.AUTHENTICATING, "authenticated_setup")
                     val outcome = withTimeoutOrNull(stepTimeoutMs) { link.authenticate(peer, endpoint) }
-                        ?: throw TransferException(TransferFailure.CONNECTION_TIMEOUT, "setup_timeout")
+                        ?: throw CrossivaException(CrossivaError.CONNECTION_TIMEOUT, "setup_timeout")
                     when (outcome) {
                         AuthOutcome.VERIFIED -> Unit
-                        AuthOutcome.UNREACHABLE -> throw TransferException(TransferFailure.PEER_UNREACHABLE, "setup_unreachable")
-                        AuthOutcome.UNVERIFIED -> throw TransferException(TransferFailure.AUTHENTICATION_FAILED, "setup_unverified")
-                        AuthOutcome.INCOMPATIBLE -> throw TransferException(TransferFailure.PROTOCOL_INCOMPATIBLE, "setup_incompatible")
+                        AuthOutcome.UNREACHABLE -> throw CrossivaException(CrossivaError.PEER_UNREACHABLE, "setup_unreachable")
+                        AuthOutcome.UNVERIFIED -> throw CrossivaException(CrossivaError.AUTHENTICATION_FAILED, "setup_unverified")
+                        AuthOutcome.INCOMPATIBLE -> throw CrossivaException(CrossivaError.PROTOCOL_INCOMPATIBLE, "setup_incompatible")
                     }
                     negotiated = capabilities.negotiated(peer)
-                        ?: throw TransferException(TransferFailure.NOT_NEGOTIATED)
+                        ?: throw CrossivaException(CrossivaError.NOT_NEGOTIATED)
                 }
 
                 step(id, TransferState.NEGOTIATING, "capability_gate")
                 ensureTrusted()
                 TransferGates.capabilityGate(negotiated, item.kind, item.declaredSize)
-                    ?.let { throw TransferException(it) }
+                    ?.let { throw CrossivaException(it) }
                 val chunk = ChunkPolicy.select(item.kind, item.declaredSize, negotiated.maxChunkSize, policy.preferFast())
 
                 step(id, TransferState.SENDING, "payload", DataTransport.TCP_V2)
-                logger.log("TRANSPORT_SELECTED id=${TransferJournal.shortId(id)} data=tcpV2 chunk=$chunk woke=$woke")
+                logger.event(CrossivaEvent.TRANSPORT_SELECTED, "id" to SafeValue.id(id), "data" to SafeValue.of(DataTransport.TCP_V2),
+                    "chunk" to SafeValue.of(chunk), "woke" to SafeValue.of(woke), "kind" to SafeValue.of(item.kind))
                 link.send(peer, endpoint, item, chunk, object : PayloadListener {
                     override fun onPayloadStarted() {
                         ensureTrusted()
@@ -279,11 +290,18 @@ class PeerTransportCoordinator(
                 // Without negotiated receipts the receiver alone verifies integrity (GCM per chunk).
                 step(id, TransferState.COMPLETED, "transmitted")
                 return
-            } catch (e: TransferException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (raw: Exception) {
+                // Ports should throw CrossivaException; any other platform error is mapped here so
+                // retry policy and UI only ever see domain codes.
+                if (!currentCoroutineContext().isActive) throw CancellationException("cancelled")
+                val e = raw as? CrossivaException ?: CrossivaException(CrossivaErrors.from(raw), CrossivaErrors.detail(raw))
                 val started = journal.get(id)?.payloadStarted == true
                 // Once payload bytes left, a transient fault is an interruption: never auto-resent.
-                val failure = if (started && e.failure.retryable) TransferFailure.INTERRUPTED else e.failure
-                if (!retry.shouldRetry(failure, attempt, started)) throw TransferException(failure, e.detail)
+                val failure = if (started && e.error.retryable) CrossivaError.INTERRUPTED else e.error
+                if (failure == CrossivaError.CANCELLED) throw CancellationException("cancelled")
+                if (!retry.shouldRetry(failure, attempt, started)) throw CrossivaException(failure, e.detail)
                 journal.recordRetry(id, failure)
                 sleeper.sleep(retry.backoffMs(attempt))
                 attempt++
@@ -296,12 +314,14 @@ class PeerTransportCoordinator(
         val direct = withTimeoutOrNull(stepTimeoutMs) { link.resolveEndpoint(peer, item) }
         if (direct != null) return direct to wokeAlready
         if (wokeAlready || !TransferGates.wakePermitted(trust.phase(), trust.hybridMode(), capabilities.negotiated(peer)))
-            throw TransferException(TransferFailure.PEER_UNREACHABLE)
+            throw CrossivaException(CrossivaError.PEER_UNREACHABLE)
 
         step(id, TransferState.WAKING_PEER, "cloud_wake")
         val requested = runCatching { wake.requestWake(WakeRequest(peer.journalRef, WakeReason.TRANSFER)) }
             .getOrElse { if (it is CancellationException) throw it else false }
-        if (!requested) throw TransferException(TransferFailure.WAKE_FAILED)
+        logger.event(CrossivaEvent.WAKE_REQUESTED, "id" to SafeValue.id(id), "reason" to SafeValue.of(WakeReason.TRANSFER),
+            "accepted" to SafeValue.of(requested))
+        if (!requested) throw CrossivaException(CrossivaError.WAKE_FAILED)
 
         val deadline = now() + retry.wakeWaitMs
         while (now() < deadline) {
@@ -312,6 +332,6 @@ class PeerTransportCoordinator(
             }
             sleeper.sleep(retry.endpointPollMs)
         }
-        throw TransferException(TransferFailure.PEER_UNREACHABLE, "wake_timeout")
+        throw CrossivaException(CrossivaError.PEER_UNREACHABLE, "wake_timeout")
     }
 }

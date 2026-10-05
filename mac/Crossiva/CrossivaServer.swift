@@ -31,9 +31,12 @@ class CrossivaServer: ObservableObject {
 
     // MARK: - State (observed by UI)
     @Published var isListening       = false
-    @Published var hasActiveClient   = false
+    /// True only while at least one inbound connection whose TCP v2 header authenticated is still
+    /// open (see `ActiveClientTracker`). A raw socket accept never sets it.
+    @Published private(set) var hasActiveClient = false
     @Published private(set) var setupVerified = false
-    @Published var lastError: String?      = nil
+    /// Last listener failure as a domain error (UI shows `CrossivaErrorCopy`, never error text).
+    @Published var lastError: CrossivaError? = nil
     @Published var bytesReceived: Int64    = 0
     @Published var transferProgress: Double = 0.0
 
@@ -55,9 +58,24 @@ class CrossivaServer: ObservableObject {
     private var activeReceiveTransferId: String?
 
     private var listener: NWListener?
+    let clientTracker = ActiveClientTracker()
     /// Only a ready listener's actual bound port may be advertised over BLE.
     var readyTcpPort: Int? {
         EndpointAdvertisementPolicy.port(isReady: isListening, boundPort: listener?.port.map { Int($0.rawValue) })
+    }
+
+    init() {
+        clientTracker.onChange = { [weak self] in
+            // Always publish the tracker's current value, never a captured one.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let active = self.clientTracker.isActive
+                if self.hasActiveClient != active {
+                    self.hasActiveClient = active
+                    CrossivaLog.emit(.clientActive, ("active", .of(active)), ("count", .of(self.clientTracker.activeCount)))
+                }
+            }
+        }
     }
 
     // MARK: - Start / Stop
@@ -66,6 +84,8 @@ class CrossivaServer: ObservableObject {
         guard listener == nil else {
             return
         }
+        // A new listener is a new generation: nothing from a previous one counts as active.
+        clientTracker.reset()
 
 
         let tcpOptions = NWProtocolTCP.Options()
@@ -88,7 +108,7 @@ class CrossivaServer: ObservableObject {
             if UserDefaults.standard.string(forKey: "sync_mode") != "local" {
                 Crashlytics.crashlytics().record(error: error)
             }
-            lastError = "Failed to create listener: \(error.localizedDescription)"
+            lastError = CrossivaErrors.from(error)
             return
         }
 
@@ -109,7 +129,7 @@ class CrossivaServer: ObservableObject {
                     }
                 case .failed(let err):
                     self.isListening = false
-                    self.lastError   = err.localizedDescription
+                    self.lastError   = CrossivaErrors.network(err)
                 default:
                     break
                 }
@@ -128,6 +148,19 @@ class CrossivaServer: ObservableObject {
         listener = nil
         isListening = false
         dynamicPort = 0
+        clientTracker.reset() // cancels tracked connections; hasActiveClient follows via onChange
+        hasActiveClient = false
+        setupVerified = false
+    }
+
+    /// Trust wins over connections: losing trust (revocation, unpair) closes every inbound
+    /// connection, fails the active receive and clears the active-client and setup flags.
+    func onTrustChanged(_ phase: TrustPhase) {
+        guard !phase.isTrusted else { return }
+        if let id = activeReceiveTransferId {
+            TransferRuntime.inbound.failed(id, phase == .revoked ? .peerRevoked : .peerUntrusted, reason: "trust_lost")
+        }
+        clientTracker.reset()
         hasActiveClient = false
         setupVerified = false
     }
@@ -181,6 +214,15 @@ class CrossivaServer: ObservableObject {
 
     private func handleConnection(_ connection: NWConnection) {
         print("CrossivaTCP stage=accepted responseExpected=false")
+        // A raw accept is tracked (so a reset can close it) but never counts as an active client.
+        let tracker = clientTracker
+        let token = tracker.accepted(cancel: { connection.cancel() })
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .cancelled, .failed: tracker.closed(token)
+            default: break
+            }
+        }
         connection.start(queue: queue)
         activeReceiveConnection = connection
 
@@ -195,7 +237,7 @@ class CrossivaServer: ObservableObject {
             if [UInt8](magicData) == TcpFrameProtocol.legacyMagic {
                 self.handleLegacyFrame(connection: connection)
             } else if [UInt8](magicData) == TcpFrameProtocol.magic {
-                self.readAuthenticatedHeader(magic: magicData, connection: connection)
+                self.readAuthenticatedHeader(magic: magicData, connection: connection, token: token)
             } else {
                 connection.cancel()
             }
@@ -221,7 +263,7 @@ class CrossivaServer: ObservableObject {
 
     /// Reads and verifies the v2 header. Nothing from the header is trusted, and nothing is
     /// created on disk, until its HMAC, timestamp and session ID have all been checked.
-    private func readAuthenticatedHeader(magic magicData: Data, connection: NWConnection) {
+    private func readAuthenticatedHeader(magic magicData: Data, connection: NWConnection, token: ActiveClientTracker.Token) {
         readExact(connection: connection, length: TcpFrameProtocol.fixedPrefixLength - 4) { [weak self] rest in
             guard let self, let rest else { connection.cancel(); return }
             let fixed = magicData + rest
@@ -246,6 +288,7 @@ class CrossivaServer: ObservableObject {
                         expectedDirection: .androidToMac, nowMs: nowMs)
                 } catch let error as TcpFrameError {
                     print("CrossivaTCP stage=header validation=false error=\(error)")
+                    CrossivaLog.emit(.tcpAuthRejected, ("role", .reason("receiver")), ("code", .of(CrossivaErrors.frame(error))))
                     connection.cancel()
                     return
                 } catch {
@@ -256,14 +299,20 @@ class CrossivaServer: ObservableObject {
                 let fingerprint = SHA256.hash(data: header.sessionId).prefix(8).map { String(format: "%02x", $0) }.joined()
                 let fresh = self.replayCache.insertIfNew(header.sessionId, nowMs: nowMs)
                 print("CrossivaTCP stage=header frameLength=\(prefix.count + mac.count) sessionFingerprint=\(fingerprint) hmacValid=true timestampValid=true replayValid=\(fresh)")
-                guard fresh else { connection.cancel(); return }
+                guard fresh else {
+                    CrossivaLog.emit(.tcpAuthRejected, ("role", .reason("receiver")), ("code", .of(CrossivaError.replayRejected)))
+                    connection.cancel(); return
+                }
+                // An ack can never initiate a transfer or authenticate a client on this listener.
+                guard header.type != TcpFrameProtocol.typeSetupAck else { connection.cancel(); return }
+                CrossivaLog.emit(.tcpAuthOk, ("role", .reason(header.type == TcpFrameProtocol.typeSetupProbe ? "setup_responder" : "receiver")),
+                                 ("kind", .of(InboundTransfers.kind(forType: header.type))))
+                // Only an authenticated, still-open connection is an active client.
+                self.clientTracker.authenticated(token)
                 if header.type == TcpFrameProtocol.typeSetupProbe {
                     self.sendSetupAck(for: header, rootKey: rootKey, connection: connection)
                     return
                 }
-                // An ack can never initiate a transfer or authenticate a client on this listener.
-                guard header.type != TcpFrameProtocol.typeSetupAck else { connection.cancel(); return }
-                DispatchQueue.main.async { self.hasActiveClient = true }
                 self.processVerifiedHeader(header, rootKey: rootKey, connection: connection)
             }
         }
@@ -303,7 +352,6 @@ class CrossivaServer: ObservableObject {
                         print("CrossivaTCP stage=setup error=illegalTrustTransition")
                         return
                     }
-                    self.hasActiveClient = true
                     self.setupVerified = true
                 }
                 connection.cancel()
@@ -451,7 +499,7 @@ class CrossivaServer: ObservableObject {
         let totalSize = header.totalSize
         let typeCode = header.type
 
-        func fail(_ failure: TransferFailure) {
+        func fail(_ failure: CrossivaError) {
             connection.cancel()
             fileHandle?.closeFile()
             if let fileUrl { try? FileManager.default.removeItem(at: fileUrl) }

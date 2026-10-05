@@ -1,5 +1,8 @@
 package com.singheverything.crossiva
 
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaErrors
+import com.singheverything.crossiva.domain.CrossivaLog
 import android.content.Context
 import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestore
@@ -36,16 +39,11 @@ object FirestoreManager {
     /** A legacy (pre-membership) or foreign pairing: rules deny it, so ask the user to re-pair once. */
     @Volatile private var repairNoticeShown = false
 
-    private fun logCloudFailure(context: Context, path: String, operation: String, error: Exception) {
-        if (!android.util.Log.isLoggable("CrossivaFirestore", android.util.Log.DEBUG)) return
-        val app = CloudAuth.app(context)
-        val code = (error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code
-        Log.d("CrossivaFirestore", "project=${app.options.projectId} app=${app.name} uid=${CloudAuth.currentUid(context)} path=$path operation=$operation code=$code")
-    }
+    /** Operation token and mapped domain code only: never project, UID, pairing ID or path. */
+    private fun logCloudFailure(operation: String, error: Exception) = CrossivaLog.cloudError(operation, error)
 
     private fun handleListenError(context: Context, error: Exception) {
-        val code = (error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code
-        if (code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED && !repairNoticeShown) {
+        if (CrossivaErrors.from(error) == CrossivaError.CLOUD_PERMISSION_DENIED && !repairNoticeShown) {
             repairNoticeShown = true
             DeviceManager.notifySecurityError(context, CloudAuth.REPAIR_REQUIRED_MESSAGE)
         }
@@ -306,7 +304,7 @@ object FirestoreManager {
                         onSuccess(ref.id)
                     }
                     .addOnFailureListener { exception ->
-                        logCloudFailure(context, ref.path, "create", exception)
+                        logCloudFailure("pairing_create", exception)
                         Log.e("FirestoreManager", "Failed to create pairing", exception)
                         onFailure(exception)
                     }
@@ -369,7 +367,7 @@ object FirestoreManager {
             .limit(1)
             .addSnapshotListener { snapshots, error ->
                 if (error != null) {
-                    logCloudFailure(context, "clipboardItems(query pairingId=$pairingId)", "list", error)
+                    logCloudFailure("clipboard_listen", error)
                     Log.e("FirestoreManager", "Listen failed", error)
                     handleListenError(context, error)
                     return@addSnapshotListener
@@ -434,7 +432,7 @@ object FirestoreManager {
                 }
             }
             .addOnFailureListener { error ->
-                Log.e("FirestoreManager", "fetchLatestClipboard failed", error)
+                logCloudFailure("clipboard_fetch", error)
                 handleListenError(context, error)
             }
     }
@@ -457,7 +455,7 @@ object FirestoreManager {
             .limit(1)
             .addSnapshotListener { snapshots, error ->
                 if (error != null) {
-                    logCloudFailure(context, "fileTransfers(query pairingId=$pairingId)", "list", error)
+                    logCloudFailure("file_listen", error)
                     Log.e("FirestoreManager", "File Listen failed", error)
                     return@addSnapshotListener
                 }

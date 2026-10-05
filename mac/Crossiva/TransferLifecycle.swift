@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 
+// Failure codes are `CrossivaError` (CrossivaError.swift, `protocol/crossiva-errors-v1.json`).
 // Authoritative transfer lifecycle shared with Android (`protocol/transfer-lifecycle-v1.json`).
 // Outbound transfers start `queued`; inbound records exist only after an authenticated TCP v2
 // header and start `receiving`. Terminal states never change again: repeating the same terminal
@@ -20,36 +21,6 @@ nonisolated enum TransferContentKind: String, Codable, CaseIterable { case text,
 
 /// Data-plane transport actually used. Only authenticated TCP v2 may carry payloads.
 nonisolated enum DataTransport: String, Codable, CaseIterable { case none, tcpV2 }
-
-/// Stable transfer-domain failure codes. Platform errors are mapped into these.
-nonisolated enum TransferFailure: String, Codable, CaseIterable, Error {
-    case peerUntrusted = "peer_untrusted"
-    case peerRevoked = "peer_revoked"
-    case keyUnavailable = "key_unavailable"
-    case policyBlocked = "policy_blocked"
-    case notNegotiated = "not_negotiated"
-    case capabilityUnsupported = "capability_unsupported"
-    case payloadTooLarge = "payload_too_large"
-    case peerUnreachable = "peer_unreachable"
-    case wakeFailed = "wake_failed"
-    case connectionTimeout = "connection_timeout"
-    case transientDisconnect = "transient_disconnect"
-    case authenticationFailed = "authentication_failed"
-    case protocolIncompatible = "protocol_incompatible"
-    case replayRejected = "replay_rejected"
-    case integrityFailed = "integrity_failed"
-    case ioFailed = "io_failed"
-    case cancelled
-    case interrupted
-    case unknown
-
-    var retryable: Bool {
-        switch self {
-        case .notNegotiated, .peerUnreachable, .wakeFailed, .connectionTimeout, .transientDisconnect: true
-        default: false
-        }
-    }
-}
 
 nonisolated struct TransitionResult: Equatable {
     let from: TransferState
@@ -98,7 +69,7 @@ nonisolated struct TransferRecord: Codable, Equatable {
     var startedAt: Int64?
     var completedAt: Int64?
     var retryCount: Int = 0
-    var failureCode: TransferFailure?
+    var failureCode: CrossivaError?
     var integrityVerified: Bool = false
     var resumeSupported: Bool = false
     var payloadStarted: Bool = false
@@ -111,7 +82,7 @@ nonisolated enum TransferGates {
     /// Byte size above which a file additionally needs the negotiated `largeFile` capability.
     static let inMemoryTotalLimit: Int64 = 128 * 1024 * 1024
 
-    static func preflight(phase: TrustPhase, keyAvailable: Bool, policyAllowed: Bool) -> TransferFailure? {
+    static func preflight(phase: TrustPhase, keyAvailable: Bool, policyAllowed: Bool) -> CrossivaError? {
         if phase == .revoked { return .peerRevoked }
         if !phase.isTrusted { return .peerUntrusted }
         if !keyAvailable { return .keyUnavailable }
@@ -129,7 +100,7 @@ nonisolated enum TransferGates {
         }
     }
 
-    static func capabilityGate(_ caps: NegotiatedCapabilities?, kind: TransferContentKind, size: Int64) -> TransferFailure? {
+    static func capabilityGate(_ caps: NegotiatedCapabilities?, kind: TransferContentKind, size: Int64) -> CrossivaError? {
         guard let caps else { return .notNegotiated }
         guard caps.transports.contains("tcpV2") else { return .protocolIncompatible }
         guard requiredCapabilities(kind, size: size).allSatisfy(caps.supports) else { return .capabilityUnsupported }
@@ -139,7 +110,7 @@ nonisolated enum TransferGates {
     }
 
     static func evaluate(phase: TrustPhase, caps: NegotiatedCapabilities?, kind: TransferContentKind, size: Int64,
-                         keyAvailable: Bool, policyAllowed: Bool) -> TransferFailure? {
+                         keyAvailable: Bool, policyAllowed: Bool) -> CrossivaError? {
         preflight(phase: phase, keyAvailable: keyAvailable, policyAllowed: policyAllowed)
             ?? capabilityGate(caps, kind: kind, size: size)
     }
@@ -179,7 +150,7 @@ nonisolated struct RetryPolicy {
     }
 
     /// Automatic retry only before payload bytes were written and within budget.
-    func shouldRetry(_ failure: TransferFailure, attemptsMade: Int, payloadStarted: Bool) -> Bool {
+    func shouldRetry(_ failure: CrossivaError, attemptsMade: Int, payloadStarted: Bool) -> Bool {
         failure.retryable && !payloadStarted && attemptsMade < maxAttempts
     }
 }
@@ -265,6 +236,9 @@ nonisolated final class TransferJournal: @unchecked Sendable {
 
     static func shortId(_ id: String) -> String { String(id.prefix(8)) }
 
+    /// Structured, safe event line (see `CrossivaLog`); only `SafeValue`s can be attached.
+    func event(_ name: CrossivaEvent, _ fields: (String, SafeValue)...) { log(CrossivaLog.line(name, fields)) }
+
     func get(_ id: String) -> TransferRecord? { lock.lock(); defer { lock.unlock() }; return records[id] }
     func all() -> [TransferRecord] { lock.lock(); defer { lock.unlock() }; return order.compactMap { records[$0] } }
     func active() -> [TransferRecord] { all().filter { !$0.state.isTerminal } }
@@ -286,7 +260,8 @@ nonisolated final class TransferJournal: @unchecked Sendable {
                                     declaredSize: size, transport: transport, state: state, createdAt: t, updatedAt: t,
                                     startedAt: direction == .inbound ? t : nil)
         records[record.transferId] = record; order.append(record.transferId)
-        log("TRANSFER_STATE id=\(Self.shortId(record.transferId)) old=none new=\(state.rawValue) reason=created direction=\(direction.rawValue) kind=\(kind.rawValue)")
+        event(.transferState, ("id", .id(record.transferId)), ("old", .reason("none")), ("new", .of(state)),
+              ("reason", .reason("created")), ("direction", .of(direction)), ("kind", .of(kind)))
         prune()
         persist()
         lock.unlock()
@@ -296,13 +271,13 @@ nonisolated final class TransferJournal: @unchecked Sendable {
 
     /// Applies a lifecycle transition; returns the stored record, or nil if unknown/illegal.
     @discardableResult
-    func transition(_ id: String, to: TransferState, reason: String, failure: TransferFailure? = nil,
+    func transition(_ id: String, to: TransferState, reason: String, failure: CrossivaError? = nil,
                     integrityVerified: Bool? = nil, transport: DataTransport? = nil) -> TransferRecord? {
         lock.lock()
         guard var record = records[id] else { lock.unlock(); return nil }
         let result = TransferLifecycle.transition(record.state, to)
         guard result.legal else {
-            log("TRANSFER_STATE_REJECTED id=\(Self.shortId(id)) old=\(record.state.rawValue) new=\(to.rawValue) reason=\(reason)")
+            event(.transferStateRejected, ("id", .id(id)), ("old", .of(record.state)), ("new", .of(to)), ("reason", .reason(reason)))
             lock.unlock(); return nil
         }
         guard result.changed else { lock.unlock(); return record }
@@ -317,8 +292,15 @@ nonisolated final class TransferJournal: @unchecked Sendable {
         if let integrityVerified { record.integrityVerified = integrityVerified }
         if let transport { record.transport = transport }
         records[id] = record
-        log("TRANSFER_STATE id=\(Self.shortId(id)) old=\(old.rawValue) new=\(to.rawValue) reason=\(reason)")
-        if to == .failed { log("TRANSFER_FAILED id=\(Self.shortId(id)) code=\(record.failureCode!.rawValue)") }
+        event(.transferState, ("id", .id(id)), ("old", .of(old)), ("new", .of(to)), ("reason", .reason(reason)))
+        if to == .failed, let code = record.failureCode {
+            event(.transferFailed, ("id", .id(id)), ("code", .of(code)), ("retryable", .of(code.retryable)),
+                  ("severity", .of(code.severity)), ("direction", .of(record.direction)), ("kind", .of(record.contentKind)))
+        }
+        if to == .completed {
+            event(.transferCompleted, ("id", .id(id)), ("direction", .of(record.direction)), ("kind", .of(record.contentKind)),
+                  ("bytes", .of(record.declaredSize)), ("verified", .of(record.integrityVerified)), ("retries", .of(record.retryCount)))
+        }
         persist()
         lock.unlock()
         notify()
@@ -326,9 +308,9 @@ nonisolated final class TransferJournal: @unchecked Sendable {
     }
 
     @discardableResult
-    func recordRetry(_ id: String, failure: TransferFailure) -> TransferRecord? {
+    func recordRetry(_ id: String, failure: CrossivaError) -> TransferRecord? {
         mutate(id) { r in
-            self.log("TRANSFER_RETRY id=\(Self.shortId(id)) attempt=\(r.retryCount + 1) code=\(failure.rawValue)")
+            self.event(.transferRetry, ("id", .id(id)), ("attempt", .of(r.retryCount + 1)), ("code", .of(failure)))
             r.retryCount += 1
         }
     }
@@ -368,8 +350,11 @@ nonisolated final class TransferJournal: @unchecked Sendable {
             record.state = .failed; record.failureCode = .interrupted; record.updatedAt = t; record.completedAt = t
             records[id] = record
             changed.append(record)
-            log("TRANSFER_STATE id=\(Self.shortId(id)) old=\(old.rawValue) new=failed reason=restart_reconciliation")
-            log("TRANSFER_FAILED id=\(Self.shortId(id)) code=interrupted")
+            event(.transferState, ("id", .id(id)), ("old", .of(old)), ("new", .of(TransferState.failed)),
+                  ("reason", .reason("restart_reconciliation")))
+            event(.transferFailed, ("id", .id(id)), ("code", .of(CrossivaError.interrupted)), ("retryable", .of(false)),
+                  ("severity", .of(CrossivaError.interrupted.severity)), ("direction", .of(record.direction)),
+                  ("kind", .of(record.contentKind)))
         }
         if !changed.isEmpty { persist() }
         lock.unlock()
@@ -420,7 +405,7 @@ nonisolated final class InboundTransfers: @unchecked Sendable {
     func committing(_ id: String) -> Bool { journal.transition(id, to: .committing, reason: "atomic_commit") != nil }
     @discardableResult
     func completed(_ id: String) -> Bool { journal.transition(id, to: .completed, reason: "delivered", integrityVerified: true) != nil }
-    func failed(_ id: String, _ failure: TransferFailure, reason: String? = nil) {
+    func failed(_ id: String, _ failure: CrossivaError, reason: String? = nil) {
         if journal.get(id)?.state.isTerminal == false { journal.transition(id, to: .failed, reason: reason ?? failure.rawValue, failure: failure) }
     }
     func cancelled(_ id: String) {
@@ -435,15 +420,6 @@ nonisolated final class InboundTransfers: @unchecked Sendable {
         }
     }
 
-    /// TCP v2 codec failures → stable domain codes (shared fixture `frameErrorMapping`).
-    static func failure(for error: TcpFrameError) -> TransferFailure {
-        switch error {
-        case .legacyProtocol, .badMagic, .malformedHeader, .unsupportedVersion, .unknownType, .badReserved,
-             .invalidTotalSize, .invalidChunkSize, .invalidNameLength, .invalidSessionId, .invalidControlFrame:
-            .protocolIncompatible
-        case .badMac, .wrongDirection, .staleTimestamp: .authenticationFailed
-        case .replayed: .replayRejected
-        case .chunkLengthMismatch, .chunkIndexOutOfRange, .chunkAuthenticationFailed: .integrityFailed
-        }
-    }
+    /// Receiver-side TCP v2 codec failures (shared fixture `mappings.frame`).
+    static func failure(for error: TcpFrameError) -> CrossivaError { CrossivaErrors.frame(error) }
 }

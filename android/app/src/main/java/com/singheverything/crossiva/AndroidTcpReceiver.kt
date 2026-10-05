@@ -11,7 +11,11 @@ import android.provider.MediaStore
 import com.singheverything.crossiva.transfer.ContentKind
 import com.singheverything.crossiva.transfer.CrossivaTransfers
 import com.singheverything.crossiva.transfer.InboundTransfers
-import com.singheverything.crossiva.transfer.TransferFailure
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaErrors
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaLog
+import com.singheverything.crossiva.domain.SafeValue
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.google.firebase.crashlytics.FirebaseCrashlytics
@@ -97,7 +101,7 @@ object AndroidTcpReceiver {
                     serverSocket = null
                     receiveFile(context, client, expectedFilename)
                 } catch (e: Exception) {
-                    Log.w(TAG, "TCP server accept error (may be timeout): ${e.message}")
+                    Log.w(TAG, "TCP server accept error (may be timeout): ${CrossivaErrors.detail(e)}")
                     serverSocket = null
                 }
             }
@@ -135,7 +139,7 @@ object AndroidTcpReceiver {
                     serverSocket = null
                     receiveTextStream(context, client, expectedSize, onReceived)
                 } catch (e: Exception) {
-                    Log.w(TAG, "TCP text-server accept error: ${e.message}")
+                    Log.w(TAG, "TCP text-server accept error: ${CrossivaErrors.detail(e)}")
                     serverSocket = null
                 }
             }
@@ -168,8 +172,9 @@ object AndroidTcpReceiver {
                 TcpFrameProtocol.readVerifiedHeader(
                     inp, rootKey, TcpFrameProtocol.DIRECTION_MAC_TO_ANDROID, System.currentTimeMillis(), replayCache)
             } catch (e: TcpFrameProtocol.FrameException) {
-                Log.e(TAG, "receiveTextStream — rejected: ${e.reason}"); return@withContext
+                authRejected(e.reason); return@withContext
             }
+            authAccepted(header.type)
             if (header.type != TcpFrameProtocol.TYPE_TEXT) {
                 Log.e(TAG, "receiveTextStream — rejected: unexpected type"); return@withContext
             }
@@ -186,7 +191,7 @@ object AndroidTcpReceiver {
                 inbound.failed(transferId, InboundTransfers.failureFor(e.reason))
                 Log.e(TAG, "receiveTextStream — rejected: ${e.reason}"); return@withContext
             } catch (e: java.io.IOException) {
-                inbound.failed(transferId, TransferFailure.INTERRUPTED)
+                inbound.failed(transferId, CrossivaError.INTERRUPTED)
                 throw e
             }
             client.runCatching { close() }
@@ -197,13 +202,21 @@ object AndroidTcpReceiver {
             inbound.completed(transferId)
 
         } catch (e: Exception) {
-            Log.e(TAG, "receiveTextStream error", e)
+            Log.e(TAG, "receiveTextStream error: ${CrossivaErrors.detail(e)}")
             FirebaseCrashlytics.getInstance().recordException(e)
         } finally {
             client.runCatching { close() }
         }
     }
 
+
+    /** Header MAC, timestamp, direction and replay checks passed. */
+    private fun authAccepted(type: Byte) = CrossivaLog.emit(CrossivaEvent.TCP_AUTH_OK,
+        "role" to SafeValue.reason("receiver"), "kind" to SafeValue.of(InboundTransfers.kindFor(type)))
+
+    private fun authRejected(reason: TcpFrameProtocol.Reason) = CrossivaLog.emit(CrossivaEvent.TCP_AUTH_REJECTED,
+        "role" to SafeValue.reason("receiver"), "code" to SafeValue.of(CrossivaErrors.frame(reason)),
+        "frame" to SafeValue.of(reason))
 
     /**
      * Forcefully cancels the active file receive transfer by closing the sockets.
@@ -249,8 +262,10 @@ object AndroidTcpReceiver {
                     TcpFrameProtocol.readVerifiedHeader(
                         inp, rootKey, TcpFrameProtocol.DIRECTION_MAC_TO_ANDROID, System.currentTimeMillis(), replayCache)
                 } catch (e: TcpFrameProtocol.FrameException) {
+                    authRejected(e.reason)
                     reject(e.reason.name); return@withContext
                 }
+                authAccepted(header.type)
                 val typeCode = header.type
                 if (typeCode != TcpFrameProtocol.TYPE_FILE && typeCode != TcpFrameProtocol.TYPE_IMAGE) {
                     reject("unexpected type"); return@withContext
@@ -380,7 +395,7 @@ object AndroidTcpReceiver {
                             put(MediaStore.Downloads.IS_PENDING, 0)
                         }
                         if (resolver.update(pendingUri!!, doneValues, null, null) != 1) {
-                            transferId?.let { inbound.failed(it, TransferFailure.IO_FAILED, "commit_failed") }
+                            transferId?.let { inbound.failed(it, CrossivaError.IO_FAILED, "commit_failed") }
                             deletePendingEntry(context, pendingUri)
                             showFailedNotification(context, fileName, "Could not save file")
                             return@withContext
@@ -401,11 +416,11 @@ object AndroidTcpReceiver {
                     when {
                         isCancelled -> inbound.cancelled(id)
                         e is TcpFrameProtocol.FrameException -> inbound.failed(id, InboundTransfers.failureFor(e.reason))
-                        e is java.io.IOException -> inbound.failed(id, TransferFailure.INTERRUPTED)
-                        else -> inbound.failed(id, TransferFailure.IO_FAILED)
+                        e is java.io.IOException -> inbound.failed(id, CrossivaError.INTERRUPTED)
+                        else -> inbound.failed(id, CrossivaError.IO_FAILED)
                     }
                 }
-                Log.e(TAG, "receiveFile error", e)
+                Log.e(TAG, "receiveFile error: ${CrossivaErrors.detail(e)}")
                 FirebaseCrashlytics.getInstance().recordException(e)
                 client.runCatching { close() }
                 activeClient = null
@@ -426,7 +441,7 @@ object AndroidTcpReceiver {
                 context.contentResolver.delete(uri, null, null)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not delete pending entry: ${e.message}")
+            Log.w(TAG, "Could not delete pending entry: ${CrossivaErrors.detail(e)}")
         }
     }
 

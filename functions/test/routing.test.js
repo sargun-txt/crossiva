@@ -141,3 +141,23 @@ test("peer wake push carries no content, pairing or identity", () => {
     assert.equal(serialized.toLowerCase().includes(forbidden.toLowerCase()), false, forbidden);
   }
 });
+
+test("FCM send errors map to the shared Crossiva domain codes", () => {
+  const {classifyMessagingError} = require("../routing");
+  const path = require("node:path");
+  const fixturePath =
+    path.join(__dirname, "../../protocol/crossiva-errors-v1.json");
+  const fixture =
+    JSON.parse(require("node:fs").readFileSync(fixturePath, "utf8"));
+  const table = fixture.mappings.fcmServer;
+  assert.ok(Object.keys(table).length > 0);
+  for (const [code, expected] of Object.entries(table)) {
+    assert.equal(classifyMessagingError(code), expected, code);
+    assert.ok(fixture.errors[expected], `${expected} is a defined domain code`);
+  }
+  const unknowns =
+    [undefined, null, 42, "messaging/new-code", "__proto__", "constructor"];
+  for (const unknown of unknowns) {
+    assert.equal(classifyMessagingError(unknown), "cloud_unavailable");
+  }
+});

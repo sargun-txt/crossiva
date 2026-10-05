@@ -139,7 +139,12 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     // Content-free control signal: the paired Mac wants to reach this phone.
                     // Re-establish the BLE control link and fresh negotiated capabilities; the
                     // payload itself will arrive only over authenticated TCP v2.
-                    if (!DeviceManager.currentTrustPhase(applicationContext).isTrusted) return
+                    val trusted = DeviceManager.currentTrustPhase(applicationContext).isTrusted
+                    com.singheverything.crossiva.domain.CrossivaLog.emit(
+                        com.singheverything.crossiva.domain.CrossivaEvent.WAKE_RECEIVED,
+                        "type" to com.singheverything.crossiva.domain.SafeValue.reason("peer_wake"),
+                        "trusted" to com.singheverything.crossiva.domain.SafeValue.of(trusted))
+                    if (!trusted) return
                     MacPushForegroundService.startIfNeeded(applicationContext)
                     serviceScope.launch {
                         com.singheverything.crossiva.transfer.CrossivaTransfers.refreshNegotiation(applicationContext)

@@ -108,8 +108,9 @@ class TcpFrameProtocolTest {
     fun multiChunkSucceedsAndChunkSizeDoesNotChangeTotalSize() {
         val payload = randomBytes(9 * 1_048_576 + 123)
         val totals = mutableSetOf<Long>()
-        for (profile in CrossivaSender.TransferProfile.values()) {
-            val h = header(TYPE_FILE, DIRECTION_MAC_TO_ANDROID, payload.size.toLong(), profile.chunkSize, now, "v.mp4")
+        for (chunkSize in listOf(com.singheverything.crossiva.transfer.ChunkPolicy.STANDARD,
+                                 com.singheverything.crossiva.transfer.ChunkPolicy.FAST)) {
+            val h = header(TYPE_FILE, DIRECTION_MAC_TO_ANDROID, payload.size.toLong(), chunkSize, now, "v.mp4")
             totals += h.totalSize
             val (wire, chunks) = send(payload, h, root)
             assertEquals(TcpFrameProtocol.chunkCount(h), chunks.size.toLong())

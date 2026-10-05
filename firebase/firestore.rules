@@ -91,24 +91,19 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
 
-    // ── clipboardItems (AES-GCM ciphertext) ─────────────────────────────────
+    // ── clipboardItems (legacy, drain-only) ──────────────────────────────────
     match /clipboardItems/{itemId} {
       allow get, list: if isMember(resource.data.pairingId);
 
-      allow create: if isMember(request.resource.data.pairingId)
-        && request.resource.data.keys().hasOnly(['content', 'pairingId', 'sourceDeviceId', 'sourceUid', 'timestamp', 'type'])
-        && request.resource.data.keys().hasAll(['content', 'pairingId', 'sourceUid', 'timestamp', 'type'])
-        && request.resource.data.sourceUid == request.auth.uid
-        && isShortString(request.resource.data.content, 1000000)
-        && request.resource.data.type == 'text'
-        && request.resource.data.timestamp == request.time
-        && (!('sourceDeviceId' in request.resource.data) || isShortString(request.resource.data.sourceDeviceId, 256));
+      // Payloads are peer-to-peer over authenticated TCP v2 only. No client may upload clipboard
+      // content; members may still read and drain documents written by older app versions.
+      allow create: if false;
 
       allow delete: if isMember(resource.data.pairingId);
       allow update: if false;
     }
 
-    // ── notifications (encrypted OTPs) ──────────────────────────────────────
+    // ── notifications (encrypted OTPs: temporary, OTP-only exception) ───────
     match /notifications/{notificationId} {
       allow get, list: if isMember(resource.data.pairingId);
 
@@ -117,7 +112,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['type', 'encryptedOTP', 'pairingId', 'sourceUid', 'timestamp'])
         && request.resource.data.type == 'OTP_NOTIFICATION'
         && request.resource.data.sourceUid == request.auth.uid
-        && isShortString(request.resource.data.encryptedOTP, 4096)
+        // Temporary OTP-only relay exception: base64(IV 12 + at most 16 plaintext bytes + tag 16)
+        // is at most 60 characters, so no clipboard text, image or file fits.
+        && isShortString(request.resource.data.encryptedOTP, 60)
+        && request.resource.data.encryptedOTP.size() >= 44
         && request.resource.data.timestamp == request.time
         && (!('sourceDeviceId' in request.resource.data) || isShortString(request.resource.data.sourceDeviceId, 256))
         && (!('sourceDeviceName' in request.resource.data) || isShortString(request.resource.data.sourceDeviceName, 256));

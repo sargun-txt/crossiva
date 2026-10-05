@@ -250,10 +250,7 @@ class ClipboardManager: ObservableObject {
                 if self.isSyncPaused || !self.syncToMac { return }
 
                 if let error {
-                    #if DEBUG
-                    let firebase = FirebaseManager.shared
-                    NSLog("CrossivaFirestore project=%@ app=%@ uid=%@ path=clipboardItems(query pairingId=%@) operation=list errorCode=%d", firebase.app.options.projectID ?? "none", firebase.app.name, firebase.currentUid ?? "none", pairingId, (error as NSError).code)
-                    #endif
+                    CrossivaLog.cloudError("clipboard_listen", error)
                     if PairingManager.shared.handleCloudPermissionError(error) { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                         self?.listenForAndroidClipboard(retryCount: 0)

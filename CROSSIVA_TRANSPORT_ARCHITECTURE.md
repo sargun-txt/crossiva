@@ -19,9 +19,15 @@ The lifecycle it drives is specified in `CROSSIVA_TRANSFER_LIFECYCLE.md` and the
 |---|---|---|---|
 | Control | BLE v2 (CLB2, authenticated + replay-checked) | endpoint resolution (`ping` → `ping_ack` with IP), transfer intent (`text_incoming`/`file_incoming` → `tcp_ready`), wakeup hint | clipboard, OTP, image or file payloads (outbound) |
 | Control | Firestore `wakeRequests` → FCM `peer_wake` | `pairingId`, author UID, `reason: "transfer"`, server timestamp | any content, sizes, names, IDs in the push |
-| Data | TCP v2 (CLS2): HMAC-authenticated header, AES-256-GCM chunks bound to session/type/size/index, replay cache | every payload | — |
+| Data | TCP v2 (CLS2): HMAC-authenticated header, AES-256-GCM chunks bound to session/type/size/index, replay cache | every clipboard, text, image and file payload | — |
+| Exception (§1.1) | Firestore `notifications` (encrypted OTP relay) | one end-to-end-encrypted OTP code | anything that is not an OTP-shaped code |
 
-There is no other data plane. Removed in this change:
+**The data-plane rule:**
+- Clipboard, text, image and file payloads travel peer-to-peer over authenticated TCP v2 only.
+- BLE and `wakeRequests` are control plane only.
+- The single, temporary exception is the encrypted OTP relay in §1.1.
+
+**Removed in 9eb4fa6:**
 
 - Android small-payload sends inside the BLE wakeup ping (`directPayload`).
 - Mac small-text sends inside the BLE `pushText` envelope.
@@ -29,14 +35,45 @@ There is no other data plane. Removed in this change:
 - Android hybrid-mode clipboard copies sent only to Firestore (`ClipboardAccessibilityService`).
 - Mac `uploadClipboard` fallback to Firestore when the local send failed.
 
+**Removed in the hardening pass:**
+- **Android `CrossivaSender` legacy helpers** (`sendText`, `sendImage`, `sendFile`, `sendImageFile`, `sendFileStream`, `TransferProfile`). Only `sendAuthenticated`, called by `AndroidTransferWire`, and the no-data `probeTcp` remain.
+- **Unused gates in `PeerCapabilityStore`** (`require`, `requireTransfer`). They duplicated the coordinator's capability logic; `TransferGates` is the only transfer gate.
+- **The `directPayload` slot on Android's outbound `WakeupPing`.** Outbound BLE now has no field that can hold content.
+- **Client uploads to `clipboardItems`.** Firestore rules now deny them (`allow create: if false`). Members can still read and delete documents written by older app versions.
+
+### 1.1 Temporary architectural exception: encrypted OTP relay
+
+The Android `OTPNotificationService` writes detected OTP codes to the Firestore `notifications` collection, and `OTPNotificationManager` on the Mac reads them. This lets OTPs reach the Mac while the devices are apart. The relay is kept pending a final product decision. It is an exception, not a data plane.
+
+**How it is bounded:**
+- **End-to-end encrypted.** The code is AES-256-GCM encrypted with the pairing key before upload (`[IV 12][ciphertext][tag 16]`, base64). Firebase only ever sees ciphertext. Encryption failure means nothing is uploaded; there is no plaintext fallback.
+- **OTP-only on the client.**
+  - `publishEncryptedOTP` refuses anything that is not OTP-shaped (`isRelayableOtp`: 4–16 characters of `[A-Za-z0-9 -]`, at least 3 digits) with `NOT_AN_OTP`.
+  - Only the OTP detectors (`OTPListeningService`, `EmailOTPListenerService`) and the legacy debug button that sends a fixed test OTP call it.
+  - Clipboard, share and coordinator code never reference it. `DataPlaneInvariantTest` enforces the caller set.
+- **OTP-only in the rules.**
+  - The document must have `type == 'OTP_NOTIFICATION'` and exactly the OTP fields.
+  - `encryptedOTP` must be 44–60 characters, which is base64 of at most a 16-byte code. Anything larger (clipboard text, images, files) is refused.
+  - Emulator tests cover the bound, oversize ciphertext, extra fields and wrong types.
+- **Short-lived.** A scheduled Function deletes notifications older than 30 minutes.
+- **Never written by the Mac.** `runDataPlaneInvariantChecks` enforces that the Mac never writes `notifications`.
+
+**No new feature may use this exception without an explicit architecture decision.** The Android and Mac Firestore write-target tests fail if any new payload-bearing collection or writer appears.
+
 **Kept for backward compatibility (receive-only):**
 - Inbound BLE `pushText` from older Macs.
-- Inbound `clipboardItems` listeners and the legacy `wake_up` fetch.
-- The encrypted OTP `notifications` channel (`OTPNotificationService`), which is unchanged in this pass.
+- Inbound BLE `directPayload` from older phones (Mac `handleDirectBLEPayload`).
+- Inbound `clipboardItems` listeners and the legacy `wake_up` fetch. After the rules change, no new documents can be created, so these only drain existing ones.
 
-Source-scan tests fail the build if an outbound Firestore clipboard/file write, an outbound BLE payload, or a payload stream outside the coordinator appears:
-- Android: `DataPlaneInvariantTest`
-- Mac: `runDataPlaneInvariantChecks`
+Source-scan tests fail the build if any of these appear:
+- a Firestore write outside the allowlist (Android: `pairings`, `wakeRequests`, `notifications` from the OTP relay only, and `fcmTokens` from `FCMTokenManager` only; Mac: `pairings`, `wakeRequests`);
+- an outbound BLE content field;
+- a client socket outside the sender, setup or diagnostics code;
+- a payload stream outside the coordinator's wire layer;
+- a legacy send helper;
+- a log call interpolating sensitive values.
+
+The tests are Android `DataPlaneInvariantTest` and Mac `runDataPlaneInvariantChecks`.
 
 ## 2. Transport selection
 
@@ -123,7 +160,7 @@ See `CROSSIVA_TRANSFER_LIFECYCLE.md` §5–§8. Summary:
 - **Retries:** bounded (3 attempts, 500 ms → 1 s backoff) and only before the first payload byte.
 - **Cancellation:** terminal in every non-commit state, and never corrupts a destination.
 - **Restart:** closes in-flight transfers as `failed(interrupted)`. Nothing auto-resumes, because no peer declares `resumableTransfer`.
-- **Errors:** platform errors map to 19 stable domain codes.
+- **Errors:** every platform, BLE, Firebase, file and coordinator error maps to one stable `CrossivaError` code (`CROSSIVA_ERROR_MODEL.md`). The coordinator maps raw port errors inside its retry loop, so retry policy only ever sees domain codes.
 
 ## 7. Receive side
 
@@ -139,18 +176,28 @@ Inbound journal records are created only after the TCP v2 header MAC, timestamp,
 
 A partial, unverified file is never visible under its final name.
 
+### 7.1 Mac active-client state
+
+`CrossivaServer.hasActiveClient` is now true only while at least one inbound connection whose TCP v2 header authenticated is still open. It is tracked by `ActiveClientTracker` and used to hold off app sleep.
+
+| Event | Effect |
+|---|---|
+| Raw socket accepted | tracked, never active |
+| Header verified (MAC, timestamp, direction, replay) | that connection becomes active |
+| Disconnect, failure, cancellation or completion | the connection is removed (`NWConnection` state `.cancelled`/`.failed`) |
+| Server `start`/`stop`, revocation or loss of trust (`CrossivaServer.onTrustChanged`) | every tracked connection is cancelled, a new generation starts, and the setup flag is cleared |
+
+**Stale callbacks:**
+- A late authentication or close from a closed connection, or from an older generation, is ignored.
+- The published value is always re-read from the tracker, never captured, so out-of-order main-queue delivery cannot revive it.
+
 ## 8. Security invariants (enforced by tests)
 
 - Payload is never sent before authenticated negotiation, or to an untrusted or revoked peer.
 - Payload is never sent over anything but TCP v2.
 - A cloud wake contains no content. `WakeRequest` has no content field; the rules and the Function reject extra fields.
 - No plaintext or cloud fallback; no silent retry across transports.
-- Logs (`TRANSFER_STATE`, `TRANSPORT_SELECTED`, `TRANSFER_FAILED`, `TRANSFER_RETRY`) contain only:
-  - the first 8 characters of a random transfer ID,
-  - state and failure codes,
-  - kind, chunk size and the woke flag.
-
-  They never contain content, OTPs, keys, MACs, pairing or peer IDs.
+- Logs are structured safe events (`CROSSIVA_OBSERVABILITY.md`). Values can only be enum constants, numbers, flags, truncated transfer IDs or code-defined reason tokens, so they never contain content, OTPs, file names, keys, MACs, tokens, UIDs, or pairing or peer IDs. Secret-feed tests on both platforms prove it.
 - The journal persists metadata only; the peer is stored as a SHA-256 digest prefix.
 
 ## 9. Simulation strategy
@@ -182,3 +229,6 @@ None of this replaces two-device testing:
 - Mac atomic commit to the user-chosen download folder, including security-scoped and external volumes.
 - Android MediaStore commit, and cancellation from notifications.
 - Background/doze behaviour.
+- `hasActiveClient` and sleep prevention during real transfers, disconnects and revocation.
+- OTP relay delivery after the tightened `notifications` rule is deployed, including that older Android builds' OTPs still fit.
+- The effect of denying `clipboardItems` creates on older app versions, once those rules are deployed.

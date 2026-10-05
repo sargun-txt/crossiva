@@ -69,7 +69,7 @@ class CrossivaApp : Application() {
         } catch (e: Exception) {
             // Log and swallow: a Firebase init failure should not prevent the app from
             // launching. Features that depend on Firestore will fail individually instead.
-             Log.e("Crossiva", "Failed to initialize Firebase: ${e.message}")
+             Log.e("Crossiva", "Failed to initialize Firebase: ${e.javaClass.simpleName}")
         }
 
         // Trigger device ID generation on first launch. The call is cheap on subsequent
@@ -97,7 +97,7 @@ class CrossivaApp : Application() {
                 val deleted = file.delete()
             }
         } catch (e: Exception) {
-            Log.w("Crossiva", "Cache cleanup failed: ${e.message}")
+            Log.w("Crossiva", "Cache cleanup failed: ${e.javaClass.simpleName}")
         }
     }
 

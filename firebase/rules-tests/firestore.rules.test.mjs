@@ -11,7 +11,7 @@ import {
   assertFails, assertSucceeds, initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp,
   setDoc, updateDoc, where, arrayUnion,
 } from "firebase/firestore";
 
@@ -37,8 +37,11 @@ const clip = (overrides = {}) => ({
   timestamp: serverTimestamp(), type: "text", ...overrides,
 });
 
+// base64(12-byte IV + 6-byte OTP ciphertext + 16-byte tag): the shape the Android relay writes.
+const OTP_CIPHERTEXT = Buffer.alloc(34, 7).toString("base64");
+
 const otp = (overrides = {}) => ({
-  type: "OTP_NOTIFICATION", encryptedOTP: "BASE64CIPHERTEXT==", pairingId: P,
+  type: "OTP_NOTIFICATION", encryptedOTP: OTP_CIPHERTEXT, pairingId: P,
   sourceDeviceId: "Pixel_1", sourceDeviceName: "Pixel", sourceUid: A,
   timestamp: serverTimestamp(), ...overrides,
 });
@@ -185,9 +188,11 @@ describe("clipboardItems", () => {
     await setDoc(doc(f, "clipboardItems", "existing"), { ...clip(), timestamp: new Date() });
   }));
 
-  it("members create, read, and delete their pairing's items", async () => {
-    await assertSucceeds(setDoc(doc(db(A), "clipboardItems", "c1"), clip()));
-    await assertSucceeds(setDoc(doc(db(M), "clipboardItems", "c2"), clip({ sourceUid: M, sourceDeviceId: "MAC-1" })));
+  it("members can drain legacy items but no client can upload clipboard payloads", async () => {
+    // Payloads are peer-to-peer over authenticated TCP v2 only.
+    await assertFails(setDoc(doc(db(A), "clipboardItems", "c1"), clip()), "member upload");
+    await assertFails(setDoc(doc(db(M), "clipboardItems", "c2"), clip({ sourceUid: M, sourceDeviceId: "MAC-1" })));
+    await assertFails(addDoc(collection(db(A), "clipboardItems"), clip()), "auto-id upload");
     await assertSucceeds(getDocs(query(collection(db(M), "clipboardItems"),
       where("pairingId", "==", P), orderBy("timestamp", "desc"), limit(1))));
     await assertSucceeds(deleteDoc(doc(db(A), "clipboardItems", "existing")));
@@ -239,6 +244,16 @@ describe("notifications", () => {
     await assertFails(setDoc(doc(db(A), "notifications", "n1"), otp({ type: "OTHER" })));
     await assertFails(setDoc(doc(db(A), "notifications", "n1"), otp({ encryptedOTP: "" })));
     await assertFails(setDoc(doc(db(A), "notifications", "n1"), otp({ otp: "123456" })), "plaintext field");
+    await assertFails(setDoc(doc(db(A), "notifications", "n1"), otp({ encryptedOTP: "BASE64CIPHERTEXT==" })), "too short");
+  });
+
+  it("keeps the relay OTP-only: ciphertext larger than a 16-byte code is refused", async () => {
+    // base64(12 + 16 + 16) = 60 characters is the largest OTP the client relays.
+    await assertSucceeds(setDoc(doc(db(A), "notifications", "max"), otp({ encryptedOTP: Buffer.alloc(44, 1).toString("base64") })));
+    await assertFails(setDoc(doc(db(A), "notifications", "n2"), otp({ encryptedOTP: Buffer.alloc(46, 1).toString("base64") })));
+    await assertFails(setDoc(doc(db(A), "notifications", "n3"), otp({ encryptedOTP: "A".repeat(4096) })), "clipboard-sized");
+    await assertFails(setDoc(doc(db(A), "notifications", "n4"), otp({ type: "CLIPBOARD" })));
+    await assertFails(setDoc(doc(db(A), "notifications", "n5"), otp({ content: OTP_CIPHERTEXT })), "extra payload field");
     await assertFails(getDocs(query(collection(db(S), "notifications"),
       where("pairingId", "==", P), where("type", "==", "OTP_NOTIFICATION"))));
   });

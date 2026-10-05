@@ -107,12 +107,12 @@ class ShareTransferService : Service() {
                         if (fileSize > 0) {
                             sharedFiles.add(SharedFile(fileName, fileSize, pfd, uri, null))
                         } else {
-                            Log.e(TAG, "Could not determine file size for $uri, skipping zero-byte file")
+                            Log.e(TAG, "Could not determine file size, skipping zero-byte file")
                             pfd.close()
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to extract PFD for URI $uri: ${e.message}")
+                    Log.e(TAG, "Failed to open shared item: ${e.javaClass.simpleName}")
                 }
             }
 

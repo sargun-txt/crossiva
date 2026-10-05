@@ -1,6 +1,7 @@
 package com.singheverything.crossiva.transfer
 
 import com.singheverything.crossiva.NegotiatedCapabilities
+import com.singheverything.crossiva.domain.CrossivaError
 import com.singheverything.crossiva.TcpFrameProtocol
 import com.singheverything.crossiva.TrustPhase
 import org.json.JSONArray
@@ -85,11 +86,9 @@ class TransferLifecycleParityTest {
         TransferLifecycle.retryEdges.forEach { assertTrue(TransferLifecycle.isLegal(it.first, it.second)) }
     }
 
-    @Test fun failureTaxonomyMatches() {
-        val failures = fx.getJSONObject("failures")
-        assertEquals(failures.keys().asSequence().toSet(), TransferFailure.entries.map { it.wire }.toSet())
-        for (f in TransferFailure.entries)
-            assertEquals(f.wire, failures.getJSONObject(f.wire).getBoolean("retryable"), f.retryable)
+    @Test fun lifecycleFixturePointsAtTheErrorModel() {
+        // Taxonomy, retryability and frame mapping live in crossiva-errors-v1.json (CrossivaErrorModelTest).
+        assertEquals("crossiva-errors-v1.json", fx.getString("errorModel"))
     }
 
     @Test fun retryPolicyMatches() {
@@ -103,10 +102,10 @@ class TransferLifecycleParityTest {
         val schedule = p.getJSONArray("backoffScheduleMs")
         for (i in 0 until schedule.length()) assertEquals(schedule.getLong(i), policy.backoffMs(i + 1))
         assertTrue((1..20).all { policy.backoffMs(it) <= policy.maxBackoffMs })
-        assertFalse("payload started is never auto-retried", policy.shouldRetry(TransferFailure.PEER_UNREACHABLE, 1, true))
-        assertFalse("budget is bounded", policy.shouldRetry(TransferFailure.PEER_UNREACHABLE, policy.maxAttempts, false))
-        assertFalse("non-retryable failure", policy.shouldRetry(TransferFailure.AUTHENTICATION_FAILED, 1, false))
-        assertTrue(policy.shouldRetry(TransferFailure.CONNECTION_TIMEOUT, 1, false))
+        assertFalse("payload started is never auto-retried", policy.shouldRetry(CrossivaError.PEER_UNREACHABLE, 1, true))
+        assertFalse("budget is bounded", policy.shouldRetry(CrossivaError.PEER_UNREACHABLE, policy.maxAttempts, false))
+        assertFalse("non-retryable failure", policy.shouldRetry(CrossivaError.AUTHENTICATION_FAILED, 1, false))
+        assertTrue(policy.shouldRetry(CrossivaError.CONNECTION_TIMEOUT, 1, false))
     }
 
     @Test fun gateCasesMatch() {
@@ -115,7 +114,7 @@ class TransferLifecycleParityTest {
             val c = cases.getJSONObject(i)
             val result = TransferGates.evaluate(phase(c.getString("phase")), caps(fx, c.opt("caps")),
                 ContentKind.fromWire(c.getString("kind"))!!, c.getLong("size"), c.getBoolean("key"), c.getBoolean("policy"))
-            assertEquals(c.getString("name"), c.getString("expect"), result?.wire ?: "ok")
+            assertEquals(c.getString("name"), c.getString("expect"), result?.code ?: "ok")
         }
         assertEquals(fx.getLong("inMemoryTotalLimit"), TransferGates.IN_MEMORY_TOTAL_LIMIT)
     }
@@ -153,14 +152,6 @@ class TransferLifecycleParityTest {
         // Every selected chunk is a valid TCP v2 chunk size.
         listOf(ChunkPolicy.STANDARD, ChunkPolicy.FAST).forEach {
             assertTrue(it >= TcpFrameProtocol.MIN_CHUNK_SIZE && it <= TcpFrameProtocol.MAX_CHUNK_SIZE)
-        }
-    }
-
-    @Test fun frameErrorMappingMatches() {
-        val mapping = fx.getJSONObject("frameErrorMapping")
-        for (reason in TcpFrameProtocol.Reason.entries) {
-            val shared = reason.name.lowercase().split('_').let { w -> w.first() + w.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercaseChar) } }
-            assertEquals(reason.name, mapping.getString(shared), InboundTransfers.failureFor(reason).wire)
         }
     }
 

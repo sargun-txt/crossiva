@@ -3,6 +3,10 @@ package com.singheverything.crossiva.transfer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaLog
+import com.singheverything.crossiva.domain.SafeValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -19,8 +23,14 @@ class InMemoryJournalStore(initial: String? = null) : TransferJournalStore {
     override fun save(json: String) { saved = json }
 }
 
-/** Safe, metadata-only observability. Implementations must never receive content. */
+/**
+ * Receives structured [CrossivaEvent] lines built by [CrossivaLog.line]; production forwards them
+ * to [CrossivaLog.sink]. Only [SafeValue] fields can be attached, so no content can reach it.
+ */
 fun interface TransferLogger { fun log(line: String) }
+
+internal fun TransferLogger.event(event: CrossivaEvent, vararg fields: Pair<String, SafeValue>) =
+    log(CrossivaLog.line(event, *fields))
 
 /**
  * Authoritative local transfer journal. Every state change goes through [transition], which
@@ -64,7 +74,9 @@ class TransferJournal(
             val record = TransferRecord(newId(), peerRef, direction, kind, size, transport, state, t, t,
                 startedAtMs = if (direction == TransferDirection.INBOUND) t else null)
             records[record.transferId] = record
-            logger.log("TRANSFER_STATE id=${shortId(record.transferId)} old=none new=${state.wire} reason=created direction=${direction.wire} kind=${kind.wire}")
+            logger.event(CrossivaEvent.TRANSFER_STATE, "id" to SafeValue.id(record.transferId), "old" to SafeValue.reason("none"),
+                "new" to SafeValue.of(state), "reason" to SafeValue.reason("created"), "direction" to SafeValue.of(direction),
+                "kind" to SafeValue.of(kind))
             prune()
             publish()
             record
@@ -78,21 +90,22 @@ class TransferJournal(
         id: String,
         to: TransferState,
         reason: String,
-        failure: TransferFailure? = null,
+        failure: CrossivaError? = null,
         integrityVerified: Boolean? = null,
         transport: DataTransport? = null
     ): TransferRecord? = synchronized(lock) {
         val current = records[id] ?: return null
         val result = TransferLifecycle.transition(current.state, to)
         if (!result.legal) {
-            logger.log("TRANSFER_STATE_REJECTED id=${shortId(id)} old=${current.state.wire} new=${to.wire} reason=$reason")
+            logger.event(CrossivaEvent.TRANSFER_STATE_REJECTED, "id" to SafeValue.id(id), "old" to SafeValue.of(current.state),
+                "new" to SafeValue.of(to), "reason" to SafeValue.reason(reason))
             return null
         }
         if (!result.changed) return current
         val t = now()
         val code = when (to) {
-            TransferState.FAILED -> failure ?: TransferFailure.UNKNOWN
-            TransferState.CANCELLED -> TransferFailure.CANCELLED
+            TransferState.FAILED -> failure ?: CrossivaError.UNKNOWN
+            TransferState.CANCELLED -> CrossivaError.CANCELLED
             else -> current.failureCode
         }
         val updated = current.copy(
@@ -105,14 +118,27 @@ class TransferJournal(
             transport = transport ?: current.transport
         )
         records[id] = updated
-        logger.log("TRANSFER_STATE id=${shortId(id)} old=${current.state.wire} new=${to.wire} reason=$reason")
-        if (to == TransferState.FAILED) logger.log("TRANSFER_FAILED id=${shortId(id)} code=${code?.wire}")
+        logger.event(CrossivaEvent.TRANSFER_STATE, "id" to SafeValue.id(id), "old" to SafeValue.of(current.state),
+            "new" to SafeValue.of(to), "reason" to SafeValue.reason(reason))
+        when (to) {
+            TransferState.FAILED -> code?.let { failed ->
+                logger.event(CrossivaEvent.TRANSFER_FAILED, "id" to SafeValue.id(id), "code" to SafeValue.of(failed),
+                    "retryable" to SafeValue.of(failed.retryable), "severity" to SafeValue.of(failed.severity),
+                    "direction" to SafeValue.of(updated.direction), "kind" to SafeValue.of(updated.contentKind))
+            }
+            TransferState.COMPLETED -> logger.event(CrossivaEvent.TRANSFER_COMPLETED, "id" to SafeValue.id(id),
+                "direction" to SafeValue.of(updated.direction), "kind" to SafeValue.of(updated.contentKind),
+                "bytes" to SafeValue.of(updated.declaredSize), "verified" to SafeValue.of(updated.integrityVerified),
+                "retries" to SafeValue.of(updated.retryCount))
+            else -> Unit
+        }
         publish()
         updated
     }
 
-    fun recordRetry(id: String, failure: TransferFailure): TransferRecord? = mutate(id) {
-        logger.log("TRANSFER_RETRY id=${shortId(id)} attempt=${it.retryCount + 1} code=${failure.wire}")
+    fun recordRetry(id: String, failure: CrossivaError): TransferRecord? = mutate(id) {
+        logger.event(CrossivaEvent.TRANSFER_RETRY, "id" to SafeValue.id(id), "attempt" to SafeValue.of(it.retryCount + 1),
+            "code" to SafeValue.of(failure))
         it.copy(retryCount = it.retryCount + 1)
     }
 
@@ -143,10 +169,13 @@ class TransferJournal(
         interrupted.forEach { id ->
             val current = records.getValue(id)
             val t = now()
-            records[id] = current.copy(state = TransferState.FAILED, failureCode = TransferFailure.INTERRUPTED,
+            records[id] = current.copy(state = TransferState.FAILED, failureCode = CrossivaError.INTERRUPTED,
                 updatedAtMs = t, completedAtMs = t)
-            logger.log("TRANSFER_STATE id=${shortId(id)} old=${current.state.wire} new=failed reason=restart_reconciliation")
-            logger.log("TRANSFER_FAILED id=${shortId(id)} code=interrupted")
+            logger.event(CrossivaEvent.TRANSFER_STATE, "id" to SafeValue.id(id), "old" to SafeValue.of(current.state),
+                "new" to SafeValue.of(TransferState.FAILED), "reason" to SafeValue.reason("restart_reconciliation"))
+            logger.event(CrossivaEvent.TRANSFER_FAILED, "id" to SafeValue.id(id), "code" to SafeValue.of(CrossivaError.INTERRUPTED),
+                "retryable" to SafeValue.of(false), "severity" to SafeValue.of(CrossivaError.INTERRUPTED.severity),
+                "direction" to SafeValue.of(current.direction), "kind" to SafeValue.of(current.contentKind))
         }
         if (interrupted.isNotEmpty()) publish()
         interrupted.map { records.getValue(it) }
@@ -186,7 +215,7 @@ class TransferJournal(
                     put("declaredSize", r.declaredSize); put("transport", r.transport.wire)
                     put("state", r.state.wire); put("createdAt", r.createdAtMs); put("updatedAt", r.updatedAtMs)
                     r.startedAtMs?.let { put("startedAt", it) }; r.completedAtMs?.let { put("completedAt", it) }
-                    put("retryCount", r.retryCount); r.failureCode?.let { put("failureCode", it.wire) }
+                    put("retryCount", r.retryCount); r.failureCode?.let { put("failureCode", it.code) }
                     put("integrityVerified", r.integrityVerified); put("resumeSupported", r.resumeSupported)
                     put("payloadStarted", r.payloadStarted); put("bytesTransferred", r.bytesTransferred)
                 })
@@ -213,7 +242,7 @@ class TransferJournal(
                         startedAtMs = if (o.has("startedAt")) o.getLong("startedAt") else null,
                         completedAtMs = if (o.has("completedAt")) o.getLong("completedAt") else null,
                         retryCount = o.optInt("retryCount"),
-                        failureCode = if (o.has("failureCode")) TransferFailure.fromWire(o.getString("failureCode")) else null,
+                        failureCode = if (o.has("failureCode")) CrossivaError.fromCode(o.getString("failureCode")) else null,
                         integrityVerified = o.optBoolean("integrityVerified"),
                         resumeSupported = o.optBoolean("resumeSupported"),
                         payloadStarted = o.optBoolean("payloadStarted"),

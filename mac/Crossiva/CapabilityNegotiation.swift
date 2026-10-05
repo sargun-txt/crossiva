@@ -58,7 +58,13 @@ nonisolated enum CapabilityNegotiator {
 @MainActor final class PeerCapabilityStore: ObservableObject {
     static let shared = PeerCapabilityStore(); @Published private(set) var negotiated: NegotiatedCapabilities?
     private var peerID: String?; private var peerVersion: String?
-    func acceptAuthenticated(peerID: String, remoteAppVersion: String, value: NegotiatedCapabilities) { self.peerID = peerID; peerVersion = remoteAppVersion; negotiated = value }
+    func acceptAuthenticated(peerID: String, remoteAppVersion: String, value: NegotiatedCapabilities) {
+        self.peerID = peerID; peerVersion = remoteAppVersion; negotiated = value
+        // Capability flags and limits only; never the peer identity or app version string.
+        CrossivaLog.emit(.capabilityNegotiated, ("tcpV2", .of(value.supports("tcpV2"))), ("otp", .of(value.supports("otp"))),
+                         ("largeFile", .of(value.supports("largeFile"))), ("cloudWake", .of(value.supports("cloudWake"))),
+                         ("maxChunk", .of(value.maxChunkSize)), ("maxFile", .of(value.maxFileSize)))
+    }
     func capabilities(for peerID: String) -> NegotiatedCapabilities? { self.peerID == peerID ? negotiated : nil }
     func invalidate() { peerID = nil; peerVersion = nil; negotiated = nil }
 }

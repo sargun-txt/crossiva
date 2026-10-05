@@ -1,19 +1,18 @@
 package com.singheverything.crossiva
 
 import android.content.Context
-import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
+import com.singheverything.crossiva.domain.CrossivaLog
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
 /** UID-owned registrations in regional Firestore; projectId always identifies the FCM issuer. */
 object FCMTokenManager {
-    private const val TAG = "FCMTokenManager"
     private val registrationLock = Mutex()
     // Held only while enqueueing writes or changing persisted routing state, never across await.
     internal val stateLock = Any()
@@ -45,7 +44,7 @@ object FCMTokenManager {
             val token = FirebaseMessaging.getInstance().token.await()
             persist(context, binding, token)
         } catch (e: Exception) {
-            Log.e(TAG, "FCM registration failed")
+            CrossivaLog.cloudError("fcm_register", e)
         }
     }
 
@@ -55,7 +54,7 @@ object FCMTokenManager {
             val binding = authenticatedBinding(context) ?: return@withLock
             persist(context, binding, token)
         } catch (e: Exception) {
-            Log.e(TAG, "FCM refresh registration failed")
+            CrossivaLog.cloudError("fcm_refresh", e)
         }
     }
 
@@ -78,10 +77,8 @@ object FCMTokenManager {
         try {
             write.await()
         } catch (e: Exception) {
-            if (Log.isLoggable("CrossivaFirestore", Log.DEBUG)) {
-                val code = (e as? com.google.firebase.firestore.FirebaseFirestoreException)?.code
-                Log.d("CrossivaFirestore", "project=${app.options.projectId} app=${app.name} uid=${binding.uid} path=${reference.path} operation=create-or-update code=$code")
-            }
+            // Never the token, UID or document path: operation and mapped code only.
+            CrossivaLog.cloudError("fcm_token_write", e)
             throw e
         }
         // Cloud/background readiness is a separate gate after authenticated local setup.
@@ -102,9 +99,9 @@ object FCMTokenManager {
             val app = FirebaseApp.getApps(context).firstOrNull { it.name == appName } ?: return
             val uid = FirebaseAuth.getInstance(app).currentUser?.uid ?: return
             FirebaseFirestore.getInstance(app).collection("fcmTokens").document(uid).delete()
-                .addOnFailureListener { Log.w(TAG, "FCM cleanup deferred to server expiry") }
+                .addOnFailureListener { CrossivaLog.cloudError("fcm_cleanup", it) }
         } catch (e: Exception) {
-            Log.w(TAG, "FCM cleanup unavailable; server expiry will apply")
+            CrossivaLog.cloudError("fcm_cleanup", e)
         }
     }
 
@@ -115,7 +112,7 @@ object FCMTokenManager {
             val uid = FirebaseAuth.getInstance(app).currentUser?.uid ?: return
             FirebaseFirestore.getInstance(app).collection("fcmTokens").document(uid).delete().await()
         } catch (e: Exception) {
-            Log.w(TAG, "FCM cleanup deferred to server expiry")
+            CrossivaLog.cloudError("fcm_cleanup", e)
         }
     }
 }

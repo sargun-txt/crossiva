@@ -1,5 +1,8 @@
 package com.singheverything.crossiva
 
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaLog
+import com.singheverything.crossiva.domain.SafeValue
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -94,17 +97,13 @@ object PeerCapabilityStore {
     @Volatile private var entry: Triple<String, String, NegotiatedCapabilities>? = null
     fun acceptAuthenticated(peerId: String, remoteAppVersion: String, value: NegotiatedCapabilities) {
         entry = Triple(peerId, remoteAppVersion, value)
+        // Capability flags and limits only; never the peer identity or app version string.
+        CrossivaLog.emit(CrossivaEvent.CAPABILITY_NEGOTIATED,
+            "tcpV2" to SafeValue.of(value.supports("tcpV2")), "otp" to SafeValue.of(value.supports("otp")),
+            "largeFile" to SafeValue.of(value.supports("largeFile")), "cloudWake" to SafeValue.of(value.supports("cloudWake")),
+            "maxChunk" to SafeValue.of(value.maxChunkSize), "maxFile" to SafeValue.of(value.maxFileSize))
     }
     fun negotiatedFor(peerId: String): NegotiatedCapabilities? = entry?.takeIf { it.first == peerId }?.third
     fun current(): NegotiatedCapabilities? = entry?.third
-    fun require(feature: String) {
-        check(current()?.supports(feature) == true) { "Peer does not support $feature" }
-    }
-    fun requireTransfer(feature: String, size: Long, chunkSize: Int) {
-        val value = checkNotNull(current()) { "Capabilities have not been authenticated" }
-        check(value.supports(feature)) { "Peer does not support $feature" }
-        val limit = if (feature == "file" || feature == "largeFile") value.maxFileSize else value.maxFrameSize
-        check(size in 0..limit && chunkSize <= value.maxChunkSize) { "Transfer exceeds negotiated limits" }
-    }
     fun invalidate() { entry = null }
 }

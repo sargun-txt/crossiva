@@ -70,7 +70,8 @@ nonisolated protocol PayloadListener: AnyObject, Sendable {
 }
 
 /// Local link: BLE may assist endpoint discovery/control, but `send` must use authenticated TCP
-/// v2 only. Implementations throw `TransferFailure` (or `CancellationError`).
+/// v2 only. Implementations throw `CrossivaError` (or `CancellationError`); anything else is mapped
+/// through `CrossivaErrors.from`.
 nonisolated protocol PeerLinkPort: AnyObject {
     func resolveEndpoint(_ peer: PeerRef, item: OutgoingItem) async throws -> PeerEndpoint?
     /// Obtains fresh authenticated negotiation (setup_probe/setup_ack). On macOS only the phone
@@ -102,7 +103,8 @@ nonisolated func withStepTimeout<T: Sendable>(_ ms: Int64, _ body: @escaping @Se
 
 /// The single entry point for sending. Validates trust and negotiated capabilities, uses the
 /// only permitted data plane (authenticated TCP v2), uses BLE/cloud wake purely for control,
-/// bounds retries, classifies failures and journals every step. It never falls back to
+/// bounds retries, classifies failures and journals every step. Events go through the journal's
+/// structured `CrossivaLog` lines. It never falls back to
 /// plaintext, unauthenticated TCP, BLE payloads or cloud payload transport.
 nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
     let journal: TransferJournal
@@ -114,7 +116,6 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
     private let retry: RetryPolicy
     private let now: () -> Int64
     private let sleeper: (Int64) async throws -> Void
-    private let log: (String) -> Void
     private let stepTimeoutMs: Int64
     private let dedupe: DedupeGuard
 
@@ -130,10 +131,10 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
          wake: WakePort, policy: TransferPolicyPort, retry: RetryPolicy = RetryPolicy(),
          now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
          sleeper: @escaping (Int64) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000) },
-         log: @escaping (String) -> Void = { _ in }, stepTimeoutMs: Int64 = 20_000) {
+         stepTimeoutMs: Int64 = 20_000) {
         self.journal = journal; self.trust = trust; self.capabilities = capabilities; self.link = link
         self.wake = wake; self.policy = policy; self.retry = retry; self.now = now; self.sleeper = sleeper
-        self.log = log; self.stepTimeoutMs = stepTimeoutMs
+        self.stepTimeoutMs = stepTimeoutMs
         self.dedupe = DedupeGuard(windowMs: retry.dedupeWindowMs, now: now)
     }
 
@@ -145,7 +146,8 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
         lock.lock()
         if let existing = dedupe.existing(key) {
             lock.unlock()
-            log("TRANSFER_DUPLICATE_SUPPRESSED id=\(TransferJournal.shortId(existing))")
+            journal.event(.transferDuplicateSuppressed, ("id", .id(existing)), ("code", .of(CrossivaError.duplicateSuppressed)),
+                          ("kind", .of(item.kind)))
             return SendTicket(transferId: existing, duplicate: true)
         }
         let record = journal.createOutbound(peerRef: peer.journalRef, kind: item.kind, declaredSize: item.declaredSize)
@@ -180,7 +182,7 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
     /// Trust wins over transfers: losing trust fails every active transfer deterministically.
     func onTrustChanged(_ phase: TrustPhase) {
         guard !phase.isTrusted else { return }
-        let code: TransferFailure = phase == .revoked ? .peerRevoked : .peerUntrusted
+        let code: CrossivaError = phase == .revoked ? .peerRevoked : .peerUntrusted
         dedupe.clear()
         lock.lock()
         let queued = queue.map(\.id)
@@ -239,15 +241,15 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
             if error is CancellationError || Task.isCancelled {
                 if journal.get(job.id)?.state.isTerminal == false { journal.transition(job.id, to: .cancelled, reason: "cancelled") }
                 releaseDedupe(job.id)
-            } else if let failure = error as? TransferFailure {
-                fail(job.id, failure, reason: failure.rawValue)
             } else {
-                fail(job.id, .unknown, reason: String(describing: type(of: error)))
+                // Ports should throw CrossivaError; anything else is still mapped, never surfaced raw.
+                let failure = CrossivaErrors.from(error)
+                fail(job.id, failure, reason: CrossivaErrors.detail(error))
             }
         }
     }
 
-    private func fail(_ id: String, _ failure: TransferFailure, reason: String) {
+    private func fail(_ id: String, _ failure: CrossivaError, reason: String) {
         if journal.get(id)?.state.isTerminal == false { journal.transition(id, to: .failed, reason: reason, failure: failure) }
         releaseDedupe(id)
     }
@@ -261,13 +263,13 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
     private func step(_ id: String, _ to: TransferState, _ reason: String, transport: DataTransport? = nil) throws {
         lock.lock(); let revoked = revokedIDs.contains(id); lock.unlock()
         if revoked || Task.isCancelled { throw CancellationError() }
-        guard journal.transition(id, to: to, reason: reason, transport: transport) != nil else { throw TransferFailure.unknown }
+        guard journal.transition(id, to: to, reason: reason, transport: transport) != nil else { throw CrossivaError.unknown }
     }
 
     private func ensureTrusted() throws {
         let phase = trust.phase()
-        if phase == .revoked { throw TransferFailure.peerRevoked }
-        if !phase.isTrusted { throw TransferFailure.peerUntrusted }
+        if phase == .revoked { throw CrossivaError.peerRevoked }
+        if !phase.isTrusted { throw CrossivaError.peerUntrusted }
     }
 
     private final class Listener: PayloadListener, @unchecked Sendable {
@@ -301,14 +303,9 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
                     try step(id, .authenticating, "authenticated_setup")
                     let link = self.link
                     guard let outcome = try await withStepTimeout(stepTimeoutMs, { try await link.authenticate(peer, endpoint: endpoint) })
-                    else { throw TransferFailure.connectionTimeout }
-                    switch outcome {
-                    case .verified: break
-                    case .unreachable: throw TransferFailure.peerUnreachable
-                    case .unverified: throw TransferFailure.authenticationFailed
-                    case .incompatible: throw TransferFailure.protocolIncompatible
-                    }
-                    guard let fresh = capabilities.negotiated(peer) else { throw TransferFailure.notNegotiated }
+                    else { throw CrossivaError.connectionTimeout }
+                    if let failure = CrossivaErrors.setup(outcome) { throw failure }
+                    guard let fresh = capabilities.negotiated(peer) else { throw CrossivaError.notNegotiated }
                     negotiated = fresh
                 }
 
@@ -319,7 +316,8 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
                                                negotiatedMaxChunk: negotiated!.maxChunkSize, preferFast: policy.preferFast())
 
                 try step(id, .sending, "payload", transport: .tcpV2)
-                log("TRANSPORT_SELECTED id=\(TransferJournal.shortId(id)) data=tcpV2 chunk=\(chunk) woke=\(woke)")
+                journal.event(.transportSelected, ("id", .id(id)), ("data", .of(DataTransport.tcpV2)), ("chunk", .of(chunk)),
+                              ("woke", .of(woke)), ("kind", .of(item.kind)))
                 let listener = Listener(started: { [self] in
                     try ensureTrusted()
                     journal.markPayloadStarted(id)
@@ -329,10 +327,17 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
                 // Without negotiated receipts the receiver alone verifies integrity (GCM per chunk).
                 try step(id, .completed, "transmitted")
                 return
-            } catch let error as TransferFailure {
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let raw {
+                // Ports should throw CrossivaError; any other platform error is mapped here so retry
+                // policy and UI only ever see domain codes.
+                if Task.isCancelled { throw CancellationError() }
+                let error = CrossivaErrors.from(raw)
                 let started = journal.get(id)?.payloadStarted == true
                 // Once payload bytes left, a transient fault is an interruption: never auto-resent.
-                let failure: TransferFailure = started && error.retryable ? .interrupted : error
+                let failure: CrossivaError = started && error.retryable ? .interrupted : error
+                if failure == .cancelled { throw CancellationError() }
                 guard retry.shouldRetry(failure, attemptsMade: attempt, payloadStarted: started) else { throw failure }
                 journal.recordRetry(id, failure: failure)
                 try await sleeper(retry.backoffMs(attempt))
@@ -349,12 +354,13 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
         }
         guard !wokeAlready, TransferGates.wakePermitted(phase: trust.phase(), hybrid: trust.hybridMode(),
                                                         caps: capabilities.negotiated(peer)) else {
-            throw TransferFailure.peerUnreachable
+            throw CrossivaError.peerUnreachable
         }
         try step(id, .wakingPeer, "cloud_wake")
         let requested = await wake.requestWake(WakeRequest(peerRef: peer.journalRef, reason: .transfer))
+        journal.event(.wakeRequested, ("id", .id(id)), ("reason", .of(WakeReason.transfer)), ("accepted", .of(requested)))
         try Task.checkCancellation()
-        guard requested else { throw TransferFailure.wakeFailed }
+        guard requested else { throw CrossivaError.wakeFailed }
 
         let deadline = now() + retry.wakeWaitMs
         while now() < deadline {
@@ -365,6 +371,6 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
             }
             try await sleeper(retry.endpointPollMs)
         }
-        throw TransferFailure.peerUnreachable
+        throw CrossivaError.peerUnreachable
     }
 }

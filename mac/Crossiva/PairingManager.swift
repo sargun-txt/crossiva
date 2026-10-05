@@ -79,7 +79,7 @@ class PairingManager: ObservableObject {
             persistTrust(phase: result.to, pairingID: pairingId ?? "",
                          peerID: pairedDeviceName, peerName: pairedDeviceName)
         }
-        NSLog("TRUST_STATE old=%@ new=%@ reason=%@", result.from.rawValue, result.to.rawValue, reason)
+        CrossivaLog.emit(.trustState, ("old", .of(result.from)), ("new", .of(result.to)), ("reason", .reason(reason)))
         return result
     }
 
@@ -104,7 +104,7 @@ class PairingManager: ObservableObject {
 
     func logPresentationState(_ event: String) {
         #if DEBUG
-        NSLog("CrossivaPairing event=%@ paired=%@ pairingId=%@ device=%@ setupComplete=%@", event, String(isPaired), pairingId ?? "none", pairedDeviceName, String(isSetupComplete))
+        NSLog("CrossivaPairing event=%@ paired=%@ hasPairing=%@ setupComplete=%@", event, String(isPaired), String(pairingId != nil), String(isSetupComplete))
         #endif
     }
 
@@ -147,10 +147,7 @@ class PairingManager: ObservableObject {
                 guard let self = self else { return }
 
                 if let error = error {
-                    #if DEBUG
-                    let firebase = FirebaseManager.shared
-                    NSLog("CrossivaFirestore project=%@ app=%@ uid=%@ path=pairings(query macUid=%@) operation=list errorCode=%d", firebase.app.options.projectID ?? "none", firebase.app.name, macUid, macUid, (error as NSError).code)
-                    #endif
+                    CrossivaLog.cloudError("pairing_listen", error)
                     let nsError = error as NSError
                     if nsError.code == 7 {
                         DispatchQueue.main.async {
@@ -287,10 +284,7 @@ class PairingManager: ObservableObject {
                 guard let self = self else { return }
 
                 if let error {
-                    #if DEBUG
-                    let firebase = FirebaseManager.shared
-                    NSLog("CrossivaFirestore project=%@ app=%@ uid=%@ path=pairings/%@ operation=get errorCode=%d", firebase.app.options.projectID ?? "none", firebase.app.name, firebase.currentUid ?? "none", pairingId, (error as NSError).code)
-                    #endif
+                    CrossivaLog.cloudError("pairing_status", error)
                     _ = self.handleCloudPermissionError(error)
                     return
                 }
@@ -369,7 +363,8 @@ class PairingManager: ObservableObject {
 
     /// Membership rejection requires a new pairing, rather than retrying the same denied query.
     func handleCloudPermissionError(_ error: Error) -> Bool {
-        guard (error as NSError).code == FirestoreErrorCode.permissionDenied.rawValue else { return false }
+        // Domain-checked: only a Firestore PERMISSION_DENIED, never another domain's code 7.
+        guard CrossivaErrors.from(error) == .cloudPermissionDenied else { return false }
         stopListening()
         unpair()
         repairNotice = "Crossiva's cloud sync was updated for security. Please pair your phone again."

@@ -644,7 +644,7 @@ fun isAccessibilityServiceEnabled(context: android.content.Context): Boolean {
         return false
 
     } catch (e: Exception) {
-        Log.e("AccessibilityCheck", "ERROR: ${e.message}")
+        Log.e("AccessibilityCheck", "ERROR: ${e.javaClass.simpleName}")
         return false
     }
 }

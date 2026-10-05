@@ -1,7 +1,6 @@
 package com.singheverything.crossiva.transfer
 
 import android.content.Context
-import android.util.Log
 import com.singheverything.crossiva.CloudAuth
 import com.singheverything.crossiva.CrossivaSender
 import com.singheverything.crossiva.DeviceManager
@@ -12,6 +11,12 @@ import com.singheverything.crossiva.PeerCapabilityStore
 import com.singheverything.crossiva.TcpFrameProtocol
 import com.singheverything.crossiva.TcpSetupVerification
 import com.singheverything.crossiva.TrustPhase
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaErrors
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaException
+import com.singheverything.crossiva.domain.CrossivaLog
+import com.singheverything.crossiva.domain.SafeValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,10 +24,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayInputStream
-import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketTimeoutException
 import kotlin.coroutines.resume
 
 /**
@@ -30,14 +31,13 @@ import kotlin.coroutines.resume
  * observes [journal]; it never opens sockets, drives BLE, or triggers wakes itself.
  */
 object CrossivaTransfers {
-    private const val TAG = "CrossivaTransfer"
     private const val JOURNAL_PREFS = "crossiva_transfer_journal"
     private const val JOURNAL_KEY = "journal_v1"
 
     @Volatile private var instance: PeerTransportCoordinator? = null
     @Volatile private var inbound: InboundTransfers? = null
 
-    private val safeLogger = TransferLogger { line -> runCatching { Log.i(TAG, line) } }
+    private val safeLogger = TransferLogger { line -> CrossivaLog.sink(line) }
 
     /** Idempotent. Called at process start; reconciles transfers interrupted by the last exit. */
     @Synchronized
@@ -140,7 +140,11 @@ private class AndroidPeerLink(private val context: Context) : PeerLinkPort {
     override suspend fun authenticate(peer: PeerRef, endpoint: PeerEndpoint): AuthOutcome = withContext(Dispatchers.IO) {
         val key = DeviceManager.getEncryptionKey(context).orEmpty()
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "unknown"
-        when (TcpSetupVerification.verify(endpoint.host, endpoint.port, key, peerIdentity = peer.peerId, appVersion = version)) {
+        val result = TcpSetupVerification.verify(endpoint.host, endpoint.port, key, peerIdentity = peer.peerId, appVersion = version)
+        CrossivaErrors.setup(result)?.let { error ->
+            CrossivaLog.emit(CrossivaEvent.TCP_AUTH_REJECTED, "role" to SafeValue.reason("setup_initiator"), "code" to SafeValue.of(error))
+        } ?: CrossivaLog.emit(CrossivaEvent.TCP_AUTH_OK, "role" to SafeValue.reason("setup_initiator"))
+        when (result) {
             TcpSetupVerification.Result.VERIFIED -> {
                 // First authenticated exchange after pairing advances readiness through the trust machine.
                 if (DeviceManager.currentTrustPhase(context) == TrustPhase.TRUSTED)
@@ -155,14 +159,14 @@ private class AndroidPeerLink(private val context: Context) : PeerLinkPort {
 
     override suspend fun send(peer: PeerRef, endpoint: PeerEndpoint, item: OutgoingItem, chunkSize: Int, listener: PayloadListener) {
         val key = DeviceManager.getEncryptionKey(context)
-            ?: throw TransferException(TransferFailure.KEY_UNAVAILABLE)
+            ?: throw CrossivaException(CrossivaError.KEY_UNAVAILABLE)
         AndroidTransferWire.send(endpoint.host, endpoint.port, key, item, chunkSize, listener)
     }
 }
 
 /**
  * The Android data plane: one authenticated TCP v2 transfer per item via [CrossivaSender], with
- * platform exceptions mapped to stable [TransferFailure] codes. Separated for loopback tests.
+ * platform exceptions mapped to stable [CrossivaError] codes. Separated for loopback tests.
  */
 internal object AndroidTransferWire {
     suspend fun send(host: String, port: Int, hexKey: String, item: OutgoingItem, chunkSize: Int,
@@ -176,7 +180,7 @@ internal object AndroidTransferWire {
         }
         try {
             CrossivaSender.sendAuthenticated(host, port, type, name, item.declaredSize, chunkSize, hexKey,
-                source = { try { source() } catch (e: Exception) { throw TransferException(TransferFailure.IO_FAILED, "source_open") } },
+                source = { try { source() } catch (e: Exception) { throw CrossivaException(CrossivaError.IO_FAILED, "source_open") } },
                 onPayloadStarted = listener::onPayloadStarted,
                 onBytes = listener::onProgress,
                 connectMs = connectMs)
@@ -189,22 +193,15 @@ internal object AndroidTransferWire {
         }
     }
 
-    private fun mapFailure(e: Exception): Exception {
-        return when (e) {
-            is TransferException -> e
-            is TcpFrameProtocol.FrameException -> TransferException(when (e.reason) {
-                TcpFrameProtocol.Reason.SOURCE_SIZE_MISMATCH -> TransferFailure.IO_FAILED
-                else -> InboundTransfers.failureFor(e.reason)
-            }, "frame_${e.reason.name.lowercase()}")
-            is SocketTimeoutException -> TransferException(TransferFailure.CONNECTION_TIMEOUT, "socket_timeout")
-            is ConnectException -> TransferException(TransferFailure.PEER_UNREACHABLE, "connect_refused")
-            is NoRouteToHostException -> TransferException(TransferFailure.PEER_UNREACHABLE, "no_route")
-            // The coordinator turns this into `interrupted` (no auto-resend) once payload started.
-            is IOException -> TransferException(TransferFailure.TRANSIENT_DISCONNECT, "io_${e.javaClass.simpleName}")
-            // Malformed pairing key material: fail closed, never send.
-            is IllegalArgumentException -> TransferException(TransferFailure.KEY_UNAVAILABLE, "bad_key")
-            else -> TransferException(TransferFailure.UNKNOWN, e.javaClass.simpleName)
-        }
+    /** Sender-side mapping into the domain model; frame size mismatches are local read errors. */
+    internal fun mapFailure(e: Exception): CrossivaException = when (e) {
+        is CrossivaException -> e
+        is TcpFrameProtocol.FrameException ->
+            CrossivaException(CrossivaErrors.frame(e.reason, sender = true), "frame_${e.reason.name.lowercase()}")
+        // Malformed pairing key material: fail closed, never send.
+        is IllegalArgumentException -> CrossivaException(CrossivaError.KEY_UNAVAILABLE, "bad_key")
+        // A generic I/O fault becomes `interrupted` in the coordinator once payload started.
+        else -> CrossivaException(CrossivaErrors.from(e), CrossivaErrors.detail(e))
     }
 }
 
@@ -218,15 +215,24 @@ private class AndroidCloudWake(private val context: Context) : WakePort {
         if (DeviceManager.getSyncMode(context) != "hybrid") return false
         val pairingId = DeviceManager.getPairingId(context) ?: return false
         return suspendCancellableCoroutine { continuation ->
-            CloudAuth.withUid(context, onFailure = { if (continuation.isActive) continuation.resume(false) }) { uid ->
+            CloudAuth.withUid(context, onFailure = {
+                CrossivaLog.cloudError("wake_auth", it)
+                if (continuation.isActive) continuation.resume(false)
+            }) { uid ->
                 runCatching {
                     FirestoreManager.getDb(context).collection("wakeRequests").add(hashMapOf(
                         "pairingId" to pairingId,
                         "sourceUid" to uid,
                         "reason" to request.reason.wire,
                         "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                    )).addOnCompleteListener { task -> if (continuation.isActive) continuation.resume(task.isSuccessful) }
-                }.onFailure { if (continuation.isActive) continuation.resume(false) }
+                    )).addOnCompleteListener { task ->
+                        task.exception?.let { CrossivaLog.cloudError("wake_request", it) }
+                        if (continuation.isActive) continuation.resume(task.isSuccessful)
+                    }
+                }.onFailure {
+                    CrossivaLog.cloudError("wake_request", it)
+                    if (continuation.isActive) continuation.resume(false)
+                }
             }
         }
     }

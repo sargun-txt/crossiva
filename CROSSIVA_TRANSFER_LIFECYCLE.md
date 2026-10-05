@@ -90,14 +90,16 @@ A destination file is never visible under its final name before this point.
 ## 5. Retry policy
 
 **Retryable:**
-- `peer_unreachable`, `connection_timeout`, `transient_disconnect` and `wake_failed`;
+- `peer_unreachable`, `connection_timeout`, `connection_closed` and `wake_failed`;
 - `not_negotiated` (renegotiation may succeed).
 
 **Non-retryable:**
 - `peer_untrusted`, `peer_revoked`, `key_unavailable` and `policy_blocked`;
 - `capability_unsupported`, `payload_too_large` and `protocol_incompatible`;
-- `authentication_failed` (bad HMAC, stale timestamp, wrong direction or session), `replay_rejected` and `integrity_failed`;
-- `io_failed`, `interrupted` and `unknown`.
+- `authentication_failed` (bad HMAC, stale timestamp, wrong direction), `session_mismatch`, `replay_rejected` and `integrity_failed`;
+- `io_failed`, `interrupted`, `cancelled` and `unknown`.
+
+`cloud_unavailable` is also retryable, but it applies to cloud control operations, not to the transfer retry loop. The full list, with severity, category and recovery for every code, is in `CROSSIVA_ERROR_MODEL.md`.
 
 **Rules:**
 - **Bounded:** at most 3 attempts. Backoff is 500 ms, then 1 s (×2, capped at 4 s, deterministic). A step timeout (20 s by default) bounds endpoint resolution and authentication.
@@ -117,24 +119,23 @@ A destination file is never visible under its final name before this point.
 
 ## 7. Failure taxonomy
 
-`peer_untrusted`, `peer_revoked`, `key_unavailable`, `policy_blocked`, `not_negotiated`,
-`capability_unsupported`, `payload_too_large`, `peer_unreachable`, `wake_failed`,
-`connection_timeout`, `transient_disconnect`, `authentication_failed`, `protocol_incompatible`,
-`replay_rejected`, `integrity_failed`, `io_failed`, `cancelled`, `interrupted`, `unknown`.
+Failure codes are the `CrossivaError` domain codes defined in `protocol/crossiva-errors-v1.json` and documented in `CROSSIVA_ERROR_MODEL.md`. Every one except `duplicate_suppressed` can appear as a journal `failureCode`. `transient_disconnect` was renamed to `connection_closed`, and older rows decode to the new name.
 
-**TCP v2 codec errors** map through the shared `frameErrorMapping`:
+**TCP v2 codec errors** (fixture `mappings.frame`):
 - protocol/format errors → `protocol_incompatible`;
-- bad MAC, wrong direction, stale timestamp, bad key or wrong setup session → `authentication_failed`;
+- bad MAC, wrong direction, stale timestamp or bad key → `authentication_failed`;
+- wrong setup session → `session_mismatch`;
 - replay → `replay_rejected`;
-- chunk length/index/authentication errors or a source size mismatch → `integrity_failed` (on the sender, a size mismatch maps to `io_failed`);
-- truncated stream → `interrupted`.
+- chunk length/index/authentication errors → `integrity_failed`;
+- truncated stream → `interrupted`;
+- a source size mismatch is `integrity_failed` on the receiver and `io_failed` on the sender.
 
 **Socket errors:**
-- refused or no route → `peer_unreachable`;
+- refused, no route or unknown host → `peer_unreachable`;
 - timeout → `connection_timeout`;
-- other I/O → `transient_disconnect`, which becomes `interrupted` after payload start.
+- reset, broken pipe or closed → `connection_closed`, which becomes `interrupted` after payload start.
 
-UI code maps codes to user text (Android `LocalSyncManager.userMessage`) and never shows raw exceptions.
+The coordinator maps raw platform errors that ports throw inside its retry loop. UI shows `CrossivaErrorCopy` text and never raw exceptions.
 
 ## 8. Cancellation and recovery
 
@@ -157,22 +158,30 @@ UI code maps codes to user text (Android `LocalSyncManager.userMessage`) and nev
 
 ## 9. Observability
 
+Every journal and coordinator line is a structured safe event (`CROSSIVA_OBSERVABILITY.md`):
+- `TRANSFER_STATE`
+- `TRANSFER_STATE_REJECTED`
+- `TRANSFER_RETRY`
+- `TRANSFER_COMPLETED`
+- `TRANSFER_FAILED`
+- `TRANSFER_DUPLICATE_SUPPRESSED`
+- `TRANSPORT_SELECTED`
+- `WAKE_REQUESTED`
+
 ```
-TRANSFER_STATE id=<8 chars> old=<state> new=<state> reason=<code>
-TRANSFER_STATE_REJECTED id=… old=… new=… reason=…
-TRANSPORT_SELECTED id=… data=tcpV2 chunk=<bytes> woke=<bool>
-TRANSFER_RETRY id=… attempt=<n> code=<failure>
-TRANSFER_FAILED id=… code=<failure>
-TRANSFER_DUPLICATE_SUPPRESSED id=…
+TRANSFER_STATE id=<8 chars> old=<state> new=<state> reason=<token>
+TRANSFER_FAILED id=… code=<code> retryable=<bool> severity=<severity> direction=… kind=…
 ```
 
-None of these lines contains content, OTPs, file names, keys, MACs, pairing IDs or peer IDs.
+None of these lines contains content, OTPs, file names, keys, MACs, tokens, pairing IDs or peer IDs.
 
 ## 10. Test coverage map
 
 | Area | Android | macOS |
 |---|---|---|
-| Fixture parity: states, every legal/illegal edge, terminal idempotency, retry edges, taxonomy, retry constants, gate/wake/chunk vectors, frame mapping | `TransferLifecycleParityTest` | `runTransferCoordinatorTests` |
+| Fixture parity: states, every legal/illegal edge, terminal idempotency, retry edges, retry constants, gate/wake/chunk vectors | `TransferLifecycleParityTest` | `runTransferCoordinatorTests` |
+| Error model: codes, attributes, retryability, every low-level mapping, copy | `CrossivaErrorModelTest` | `runErrorModelTests` |
+| Safe logging (secret-feed) | `SafeLoggingTest` | `runSafeLoggingTests` |
 | Journal: persistence, metadata-only, malformed input, pruning, inbound verify/commit, restart | `TransferJournalTest` | same suite |
 | Functional, security and race simulations | `PeerTransportCoordinatorTest` | `runCoordinatorSimulations` |
 | Property tests: random walks, randomized fault runs | `TransferJournalTest` | same suite |

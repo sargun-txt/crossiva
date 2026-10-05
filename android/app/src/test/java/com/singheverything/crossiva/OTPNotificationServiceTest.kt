@@ -113,4 +113,36 @@ class OTPNotificationServiceTest {
             assertFalse("field $name leaks the OTP", value.toString().contains(otp))
         }
     }
+
+    /** Temporary OTP-only exception: nothing that is not OTP-shaped can use the cloud relay. */
+    @Test
+    fun relayRefusesAnythingThatIsNotAnOtp() {
+        val notOtps = listOf(
+            "Meet me at 5pm by the old bridge", // clipboard text
+            "correct horse battery staple",      // passphrase-like text
+            "abcdefgh",                           // letters only
+            "123",                                // too short
+            "12345678901234567",                  // too long (17)
+            "https://example.com/reset?code=1234",
+            "line1\n123456",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",   // image/file bytes as base64
+            "")
+        for (value in notOtps) {
+            val uploads = mutableListOf<Map<String, Any>>()
+            val result = OTPNotificationService.publishEncryptedOTP(value, "pairing-1", "uid-1", validKey, "d", "n") { uploads += it }
+            assertEquals(value, OtpPublishResult.NOT_AN_OTP, result)
+            assertTrue(value, uploads.isEmpty())
+        }
+    }
+
+    @Test
+    fun everyExtractableOtpShapeIsRelayableAndFitsTheRuleBound() {
+        for (code in listOf("1234", "12345678", "123 456", "123-456", "G-123456", "ABCD-12345678", "A".repeat(4) + "1".repeat(12))) {
+            assertTrue(code, OTPNotificationService.isRelayableOtp(code))
+            val encrypted = OTPNotificationService.encryptOTP(code, validKey)!!
+            // firestore.rules: 44 <= encryptedOTP.size() <= 60.
+            assertTrue("$code -> ${encrypted.length}", encrypted.length in 44..60)
+        }
+        assertEquals(16, OTPNotificationService.MAX_OTP_LENGTH)
+    }
 }

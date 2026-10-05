@@ -7,6 +7,12 @@ import android.util.Log
  * Singleton service responsible for forwarding detected OTP codes from the Android device
  * to the paired Mac via the shared Firestore `notifications` collection.
  *
+ * **Temporary architectural exception.** Every other payload is peer-to-peer over authenticated
+ * TCP v2 only. This end-to-end encrypted relay is kept, pending a product decision, solely so
+ * OTPs reach the Mac while the devices are apart. It is restricted to OTP-shaped codes
+ * ([isRelayableOtp]); Firebase only ever sees AES-256-GCM ciphertext. No other feature may use it
+ * without an explicit architecture decision (`DataPlaneInvariantTest` enforces the callers).
+ *
  * The end-to-end forwarding pipeline works as follows:
  *  1. A caller — typically [OTPListeningService] for SMS-sourced OTPs, or
  *     [EmailOTPListenerService] for email-sourced OTPs — invokes [notifyOTPDetected].
@@ -26,7 +32,19 @@ object OTPNotificationService {
     private const val TAG = "OTPNotificationService"
 
     /** Outcome of [publishEncryptedOTP]; never carries the OTP itself. */
-    internal enum class OtpPublishResult { SENT, NOT_PAIRED, NOT_AUTHENTICATED, ENCRYPTION_UNAVAILABLE }
+    internal enum class OtpPublishResult { SENT, NOT_AN_OTP, NOT_PAIRED, NOT_AUTHENTICATED, ENCRYPTION_UNAVAILABLE }
+
+    /**
+     * Temporary architectural exception (CROSSIVA_TRANSPORT_ARCHITECTURE.md §1.1): this encrypted
+     * cloud relay exists only for OTP codes. Anything that is not OTP-shaped is refused here, and
+     * the Firestore rules bound the ciphertext to [MAX_OTP_LENGTH] plaintext bytes, so clipboard
+     * text, images or files can never use this channel.
+     */
+    internal const val MAX_OTP_LENGTH = 16
+    private val relayableOtp = Regex("^[A-Za-z0-9 -]{4,$MAX_OTP_LENGTH}$")
+
+    internal fun isRelayableOtp(code: String): Boolean =
+        relayableOtp.matches(code) && code.count(Char::isDigit) >= 3
 
     /**
      * Encrypts the given [otpCode] and writes it to the Firestore `notifications` collection
@@ -82,12 +100,13 @@ object OTPNotificationService {
                         OTPSourceTrace.upload(documentReference.path, fields["encryptedOTP"] as String)
                     }
                     .addOnFailureListener { exception ->
-                        Log.e(TAG, "Failed to send OTP notification", exception)
+                        com.singheverything.crossiva.domain.CrossivaLog.cloudError("otp_relay", exception)
                     }
             }
 
             when (result) {
                 OtpPublishResult.SENT -> Unit
+                OtpPublishResult.NOT_AN_OTP -> Log.e(TAG, "OTP relay refused: value is not OTP-shaped")
                 // Without a valid pairing ID the Mac cannot match this document to an active session.
                 OtpPublishResult.NOT_PAIRED ->
                     Log.e(TAG, "No pairing ID found - cannot send OTP notification")
@@ -102,7 +121,7 @@ object OTPNotificationService {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error sending OTP notification", e)
+            com.singheverything.crossiva.domain.CrossivaLog.cloudError("otp_relay", e)
         }
     }
 
@@ -122,6 +141,7 @@ object OTPNotificationService {
         deviceName: String,
         upload:     (Map<String, Any>) -> Unit
     ): OtpPublishResult {
+        if (!isRelayableOtp(otpCode)) return OtpPublishResult.NOT_AN_OTP
         if (pairingId == null) return OtpPublishResult.NOT_PAIRED
         if (!CloudPairingAuth.isValidUid(sourceUid)) return OtpPublishResult.NOT_AUTHENTICATED
 

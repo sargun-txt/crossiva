@@ -1,5 +1,7 @@
 package com.singheverything.crossiva.transfer
 
+import com.singheverything.crossiva.domain.CrossivaError
+
 import com.singheverything.crossiva.NegotiatedCapabilities
 import com.singheverything.crossiva.TcpFrameProtocol
 import com.singheverything.crossiva.TcpReplayCache
@@ -154,7 +156,7 @@ class CoordinatorWireIntegrationTest {
         val wire = received.get(30, TimeUnit.SECONDS).wire
         val replay = TcpTestSupport.receive(wire, rootKey, TcpFrameProtocol.DIRECTION_ANDROID_TO_MAC, System.currentTimeMillis(), cache)
         assertEquals(TcpTestSupport.Outcome.Rejected(TcpFrameProtocol.Reason.REPLAYED), replay)
-        assertEquals(TransferFailure.REPLAY_REJECTED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.REPLAYED))
+        assertEquals(CrossivaError.REPLAY_REJECTED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.REPLAYED))
     }
 
     @Test fun cancelMidStreamClosesSocketAndReceiverSeesInterruption() {
@@ -174,7 +176,7 @@ class CoordinatorWireIntegrationTest {
         r.inboundId?.let { id ->
             val inboundRecord = receiverJournal.get(id)!!
             assertEquals(TransferState.FAILED, inboundRecord.state)
-            assertTrue(inboundRecord.failureCode == TransferFailure.INTERRUPTED || inboundRecord.failureCode == TransferFailure.INTEGRITY_FAILED)
+            assertTrue(inboundRecord.failureCode == CrossivaError.INTERRUPTED || inboundRecord.failureCode == CrossivaError.INTEGRITY_FAILED)
             assertFalse(inboundRecord.integrityVerified)
         }
         assertTrue("a cancelled stream never completes at the receiver",
@@ -196,7 +198,7 @@ class CoordinatorWireIntegrationTest {
             policy = object : TransferPolicyPort { override fun allows(item: OutgoingItem) = true; override fun preferFast() = false },
             scope = scope, sleeper = Sleeper { })
         val record = await(c, c.send(OutgoingItem.Text("nobody"), peer).transferId)
-        assertEquals(TransferFailure.PEER_UNREACHABLE, record.failureCode)
+        assertEquals(CrossivaError.PEER_UNREACHABLE, record.failureCode)
         assertEquals(RetryPolicy().maxAttempts - 1, record.retryCount)
         assertFalse(record.payloadStarted)
     }

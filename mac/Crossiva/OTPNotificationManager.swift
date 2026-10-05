@@ -129,12 +129,12 @@ class OTPNotificationManager: ObservableObject {
                         let encoded = fields["encryptedOTP"] as? String
                         let decoded = encoded.flatMap { self.decrypt($0) }
                         let fingerprint = decoded.map { OTPSourceDiagnostics.fingerprint($0) } ?? "unavailable"
-                        let payload = encoded.map { OTPSourceDiagnostics.payloadFingerprint($0) } ?? "unavailable"
+                        let payloadFingerprint = encoded.map { OTPSourceDiagnostics.payloadFingerprint($0) } ?? "unavailable"
                         let age = timestamp.map { String(now.timeIntervalSince($0)) } ?? "unavailable"
                         let date = timestamp.map { String($0.timeIntervalSince1970) } ?? "unavailable"
                         let reason = self.deliveryLedger.diagnosticReason(identity: identity, timestamp: timestamp, now: now)
                         let predatesStartup = timestamp.map { String($0 <= self.deliveryLedger.diagnosticStartupTime) } ?? "unavailable"
-                        OTPSourceDiagnostics.record("stage=candidate cycle=\(cycle) source=firestore project=\(projectID) app=\(FirebaseManager.shared.app.name) document=\(document.reference.path) identity=\(identity) cache=\(snapshot?.metadata.isFromCache ?? false) pendingWrites=\(document.metadata.hasPendingWrites) sourceBundle=unavailable creationTime=unavailable modificationTime=unavailable timestampField=timestamp timestamp=\(date) ageSeconds=\(age) predatesStartup=\(predatesStartup) titleLength=unavailable bodyLength=unavailable extraction=none decryptedLength=\(decoded?.count ?? -1) otpMatchCount=\(decoded == nil ? -1 : (decoded!.range(of: #"^[0-9]{4,8}$"#, options: .regularExpression) == nil ? 0 : 1)) otpFingerprint=\(fingerprint) payloadFingerprint=\(payload) decision=\(reason)")
+                        OTPSourceDiagnostics.record("stage=candidate cycle=\(cycle) source=firestore project=\(projectID) app=\(FirebaseManager.shared.app.name) identity=\(identity) cache=\(snapshot?.metadata.isFromCache ?? false) pendingWrites=\(document.metadata.hasPendingWrites) sourceBundle=unavailable creationTime=unavailable modificationTime=unavailable timestampField=timestamp timestamp=\(date) ageSeconds=\(age) predatesStartup=\(predatesStartup) titleLength=unavailable bodyLength=unavailable extraction=none decryptedLength=\(decoded?.count ?? -1) otpMatchCount=\(decoded == nil ? -1 : (decoded!.range(of: #"^[0-9]{4,8}$"#, options: .regularExpression) == nil ? 0 : 1)) otpFingerprint=\(fingerprint) payloadFingerprint=\(payloadFingerprint) decision=\(reason)")
                     }
 #endif
                     let candidates = documents.compactMap { document -> OTPDeliveryLedger.Candidate? in

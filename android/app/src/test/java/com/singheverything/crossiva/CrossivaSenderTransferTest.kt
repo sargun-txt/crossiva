@@ -1,8 +1,8 @@
 package com.singheverything.crossiva
 
-import com.singheverything.crossiva.CrossivaSender.TransferProfile
 import com.singheverything.crossiva.TcpFrameProtocol.DIRECTION_ANDROID_TO_MAC
 import com.singheverything.crossiva.TcpTestSupport.Outcome
+import com.singheverything.crossiva.transfer.ChunkPolicy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -18,16 +18,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Runs the real [CrossivaSender] APIs over loopback and checks the captured bytes the way the
- * Mac receiver does (protocol v2: verified header, then session-bound chunks).
+ * Runs the real [CrossivaSender] wire writer over loopback and checks the captured bytes the way
+ * the Mac receiver does (protocol v2: verified header, then session-bound chunks). Gates live in
+ * the coordinator; this covers only what goes on the wire.
  */
 class CrossivaSenderTransferTest {
-    @org.junit.Before fun negotiateCapabilities() {
-        val local = CapabilityManifest.local("test")
-        val result = CapabilityNegotiator.negotiate(local, local) as CapabilityCompatibility.Compatible
-        PeerCapabilityStore.acceptAuthenticated("test-peer", "test", result.value)
-    }
-
     private val random = SecureRandom()
     private val rootKey = ByteArray(32).also { random.nextBytes(it) }
     private val hexKey = TcpTestSupport.hexOf(rootKey)
@@ -47,6 +42,11 @@ class CrossivaSenderTransferTest {
         }
     }
 
+    private fun send(type: Byte, name: String?, bytes: ByteArray, chunkSize: Int, onStarted: () -> Unit = {}) = capture { port ->
+        CrossivaSender.sendAuthenticated("127.0.0.1", port, type, name, bytes.size.toLong(), chunkSize, hexKey,
+            source = { ByteArrayInputStream(bytes) }, onPayloadStarted = onStarted, onBytes = {})
+    }
+
     @Test
     fun reachabilityProbeConnectsButDoesNotSendAnAuthenticatedFrame() {
         val wire = capture { port ->
@@ -64,62 +64,68 @@ class CrossivaSenderTransferTest {
     private fun containsPlaintext(wire: ByteArray, plaintext: ByteArray): Boolean =
         String(wire, Charsets.ISO_8859_1).contains(String(plaintext, 0, minOf(64, plaintext.size), Charsets.ISO_8859_1))
 
-    private fun captureFile(profile: TransferProfile) = capture { port ->
-        CrossivaSender.sendFileStream("127.0.0.1", port, "video.mp4", payload.size.toLong(),
-            { ByteArrayInputStream(payload) }, hexKey, profile = profile)
-    }
-
-    private fun assertEncryptedFileTransfer(profile: TransferProfile) {
-        val wire = captureFile(profile)
+    private fun assertEncryptedFileTransfer(chunkSize: Int) {
+        val wire = send(TcpFrameProtocol.TYPE_FILE, "video.mp4", payload, chunkSize)
         assertEquals("authenticated v2 frame", TcpFrameProtocol.VERSION, wire[4])
-        assertEquals("frame type", CrossivaSender.TYPE_FILE, wire[5])
+        assertEquals("frame type", TcpFrameProtocol.TYPE_FILE, wire[5])
         assertNotEquals("retired plaintext frame emitted", TcpFrameProtocol.RETIRED_PLAINTEXT_TYPE, wire[5])
         assertTrue("plaintext visible on the wire", !containsPlaintext(wire, payload))
         assertEquals(payload.size.toLong(), declaredTotalSize(wire))
-        assertEquals(TcpTestSupport.success(CrossivaSender.TYPE_FILE, "video.mp4", payload), receiveAtMac(wire))
+        assertEquals(TcpTestSupport.success(TcpFrameProtocol.TYPE_FILE, "video.mp4", payload), receiveAtMac(wire))
     }
 
     @Test
-    fun normalFileTransferIsEncrypted() = assertEncryptedFileTransfer(TransferProfile.NORMAL)
+    fun standardChunkFileTransferIsEncrypted() = assertEncryptedFileTransfer(ChunkPolicy.STANDARD)
 
     @Test
-    fun ultraFastFileTransferIsEncrypted() = assertEncryptedFileTransfer(TransferProfile.ULTRA_FAST)
+    fun fastChunkFileTransferIsEncrypted() = assertEncryptedFileTransfer(ChunkPolicy.FAST)
 
     @Test
-    fun normalAndUltraFastDeclareTheSameTotalSize() {
-        assertEquals(declaredTotalSize(captureFile(TransferProfile.NORMAL)),
-            declaredTotalSize(captureFile(TransferProfile.ULTRA_FAST)))
+    fun chunkSizeDoesNotChangeDeclaredTotalSize() {
+        assertEquals(declaredTotalSize(send(TcpFrameProtocol.TYPE_FILE, "v", payload, ChunkPolicy.STANDARD)),
+            declaredTotalSize(send(TcpFrameProtocol.TYPE_FILE, "v", payload, ChunkPolicy.FAST)))
     }
 
     @Test
-    fun ultraFastSettingSelectsAValidEncryptedProfile() {
-        assertEquals(TransferProfile.ULTRA_FAST, TransferProfile.forUltraFast(true))
-        assertEquals(TransferProfile.NORMAL, TransferProfile.forUltraFast(false))
-        for (profile in TransferProfile.values()) {
-            assertTrue(profile.chunkSize in TcpFrameProtocol.MIN_CHUNK_SIZE..TcpFrameProtocol.MAX_CHUNK_SIZE)
+    fun coordinatorChunkSizesAreValidEncryptedFrames() {
+        for (size in listOf(ChunkPolicy.STANDARD, ChunkPolicy.FAST)) {
+            assertTrue(size in TcpFrameProtocol.MIN_CHUNK_SIZE..TcpFrameProtocol.MAX_CHUNK_SIZE)
         }
     }
 
     /** Regression: the old sender declared ciphertext length, so the Mac never completed. */
     @Test
-    fun sendTextDeclaresPlaintextSizeAndCompletes() {
-        val text = "clipboard ".repeat(600) // 6000 bytes: too large for BLE, goes over TCP
-        val wire = capture { port -> CrossivaSender.sendText("127.0.0.1", port, text, hexKey) }
-        assertEquals(text.toByteArray().size.toLong(), declaredTotalSize(wire))
-        assertEquals(TcpTestSupport.success(CrossivaSender.TYPE_TEXT, "", text.toByteArray()), receiveAtMac(wire))
+    fun textDeclaresPlaintextSizeAndCompletes() {
+        val text = "clipboard ".repeat(600).toByteArray()
+        val wire = send(TcpFrameProtocol.TYPE_TEXT, null, text, ChunkPolicy.STANDARD)
+        assertEquals(text.size.toLong(), declaredTotalSize(wire))
+        assertTrue("plaintext visible on the wire", !containsPlaintext(wire, text))
+        assertEquals(TcpTestSupport.success(TcpFrameProtocol.TYPE_TEXT, "", text), receiveAtMac(wire))
     }
 
     @Test
-    fun sendImageDeclaresPlaintextSizeAndCompletes() {
+    fun imageDeclaresPlaintextSizeAndCompletes() {
         val image = ByteArray(70_000).also { random.nextBytes(it) }
-        val wire = capture { port -> CrossivaSender.sendImage("127.0.0.1", port, image, hexKey) }
+        val wire = send(TcpFrameProtocol.TYPE_IMAGE, null, image, ChunkPolicy.STANDARD)
         assertEquals(image.size.toLong(), declaredTotalSize(wire))
-        assertEquals(TcpTestSupport.success(CrossivaSender.TYPE_IMAGE, "", image), receiveAtMac(wire))
+        assertEquals(TcpTestSupport.success(TcpFrameProtocol.TYPE_IMAGE, "", image), receiveAtMac(wire))
+    }
+
+    @Test
+    fun throwingPayloadStartedWritesNothing() {
+        val wire = capture { port ->
+            runCatching {
+                CrossivaSender.sendAuthenticated("127.0.0.1", port, TcpFrameProtocol.TYPE_TEXT, null, 5, ChunkPolicy.STANDARD,
+                    hexKey, source = { ByteArrayInputStream("hello".toByteArray()) },
+                    onPayloadStarted = { throw IllegalStateException("revoked") }, onBytes = {})
+            }
+        }
+        assertEquals("no header or payload byte after an aborted start", 0, wire.size)
     }
 
     @Test
     fun tamperedChunkIsRejected() {
-        val wire = captureFile(TransferProfile.ULTRA_FAST)
+        val wire = send(TcpFrameProtocol.TYPE_FILE, "video.mp4", payload, ChunkPolicy.FAST)
         wire[wire.size - 1] = (wire[wire.size - 1].toInt() xor 0x01).toByte()
         assertEquals(Outcome.Rejected(TcpFrameProtocol.Reason.CHUNK_AUTHENTICATION_FAILED), receiveAtMac(wire))
     }

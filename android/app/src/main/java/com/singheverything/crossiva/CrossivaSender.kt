@@ -1,17 +1,13 @@
 package com.singheverything.crossiva
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.FileInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * Raw TCP socket sender for the local Wi-Fi sync path (Android → Mac).
+ * TCP v2 wire writer for the local Wi-Fi data plane (Android → Mac).
  *
  * Every connection carries one transfer in protocol v2 (see [TcpFrameProtocol]):
  * an HMAC-authenticated header followed by AES-256-GCM chunks whose AAD binds them to the
@@ -19,151 +15,20 @@ import java.net.Socket
  *
  * `totalSize` in the header is always the plaintext/application byte count — never the
  * encrypted size — so it does not depend on chunk size or GCM overhead.
+ *
+ * Only `PeerTransportCoordinator`'s wire layer (`AndroidTransferWire`) may call
+ * [sendAuthenticated]; trust, capability and size gates are enforced there before any socket
+ * is opened. `DataPlaneInvariantTest` fails the build if anything else does.
  */
 object CrossivaSender {
 
-    /**
-     * Performance parameters for file streaming. Both profiles use the same encrypted,
-     * authenticated frame; Ultra Fast never changes confidentiality or integrity.
-     *
-     * Ultra Fast uses 4 MB plaintext chunks (vs 1 MB) and larger socket buffers.
-     */
-    enum class TransferProfile(val chunkSize: Int, val socketBufferSize: Int) {
-        NORMAL(chunkSize = 1_048_576, socketBufferSize = 2 * 1024 * 1024),
-        ULTRA_FAST(chunkSize = 4 * 1_048_576, socketBufferSize = 4 * 1024 * 1024);
-
-        companion object {
-            fun forUltraFast(enabled: Boolean) = if (enabled) ULTRA_FAST else NORMAL
-        }
-    }
-
-    private const val TAG = "LocalSync"
-    internal const val TYPE_TEXT  = TcpFrameProtocol.TYPE_TEXT
-    internal const val TYPE_IMAGE = TcpFrameProtocol.TYPE_IMAGE
-    internal const val TYPE_FILE  = TcpFrameProtocol.TYPE_FILE
-
-    // ── Small payload (text / small images) ───────────────────────────────────
-
-    /**
-     * Encrypts [text] and streams it to [ip]:[port] over a single TCP connection.
-     *
-     * @param ip           Mac's LAN IP address (e.g. "192.168.1.5").
-     * @param port         Mac's TCP server port ([LocalSyncManager.TCP_PORT]).
-     * @param text         Plain-text clipboard content.
-     * @param hexKey       64-char hex AES-256 session key.
-     * @param connectMs    TCP connect timeout in milliseconds (default 3 s).
-     */
-    suspend fun sendText(
-        ip: String,
-        port:      Int,
-        text:      String,
-        hexKey:    String,
-        connectMs: Int = 3_000
-    ) {
-        val bytes = text.toByteArray(Charsets.UTF_8)
-        PeerCapabilityStore.requireTransfer("text", bytes.size.toLong(), TransferProfile.NORMAL.chunkSize)
-        stream(ip, port, TYPE_TEXT, null, bytes.size.toLong(), TransferProfile.NORMAL, hexKey, connectMs,
-            { ByteArrayInputStream(bytes) })
-    }
-
-    /**
-     * Encrypts [imageBytes] and streams it to [ip]:[port].
-     */
-    suspend fun sendImage(
-        ip: String,
-        port:      Int,
-        imageBytes: ByteArray,
-        hexKey:    String,
-        connectMs: Int = 3_000
-    ) {
-        PeerCapabilityStore.requireTransfer("image", imageBytes.size.toLong(), TransferProfile.NORMAL.chunkSize)
-        stream(ip, port, TYPE_IMAGE, null, imageBytes.size.toLong(), TransferProfile.NORMAL, hexKey, connectMs,
-            { ByteArrayInputStream(imageBytes) })
-    }
-
-    // ── Large file streaming ───────────────────────────────────────────────────
-
-    /**
-     * Streams data from an InputStream to [ip]:[port] as AES-256-GCM encrypted chunks of
-     * [TransferProfile.chunkSize] plaintext bytes. Every [profile] is encrypted.
-     *
-     * [fileSize] must be the exact number of bytes the stream yields; if it does not, the
-     * transfer fails before its final chunk and the Mac discards the partial file.
-     */
-    suspend fun sendFileStream(
-        ip: String,
-        port:       Int,
-        fileName:   String,
-        fileSize:   Long,
-        inputStreamProvider: () -> java.io.InputStream,
-        hexKey:     String,
-        connectMs:  Int = 3_000,
-        profile:    TransferProfile = TransferProfile.NORMAL,
-        onProgress: (Float, String) -> Unit = { _, _ -> }
-    ) {
-        PeerCapabilityStore.requireTransfer(
-            if (fileSize > TcpFrameProtocol.MAX_IN_MEMORY_TOTAL_SIZE) "largeFile" else "file",
-            fileSize, profile.chunkSize)
-        stream(ip, port, TYPE_FILE, fileName, fileSize, profile, hexKey, connectMs, inputStreamProvider, onProgress)
-    }
-
-    /**
-     * Streams [file] to [ip]:[port] in encrypted chunks.
-     *
-     * Each chunk is individually encrypted so the Mac can begin decrypting before
-     * all bytes arrive (streaming decryption). Progress is reported via [onProgress]
-     * as a value in [0.0, 1.0].
-     *
-     * @param file       The file to transfer (any MIME type: PDF, video, zip, …).
-     * @param hexKey     64-char hex AES-256 session key.
-     * @param onProgress Called on the IO thread with fraction [0.0, 1.0] and speed as bytes are sent.
-     */
-    suspend fun sendFile(
-        ip: String,
-        port:       Int,
-        file:       File,
-        hexKey:     String,
-        connectMs:  Int = 3_000,
-        profile:    TransferProfile = TransferProfile.NORMAL,
-        onProgress: (Float, String) -> Unit = { _, _ -> }
-    ) {
-        sendFileStream(
-            ip = ip,
-            port = port,
-            fileName = file.name,
-            fileSize = file.length(),
-            inputStreamProvider = { FileInputStream(file) },
-            hexKey = hexKey,
-            connectMs = connectMs,
-            profile = profile,
-            onProgress = onProgress
-        )
-    }
-
-    /**
-     * Streams an image [file] from disk to [ip]:[port] as an image transfer (type 0x02).
-     *
-     * Unlike [sendFile], which makes the Mac save the file to Downloads, this tells the Mac
-     * to write the data directly to the clipboard as an NSImage — so CMD+V pastes the image.
-     */
-    suspend fun sendImageFile(
-        ip: String,
-        port:       Int,
-        file:       File,
-        hexKey:     String,
-        connectMs:  Int = 3_000,
-        onProgress: (Float, String) -> Unit = { _, _ -> }
-    ) {
-        stream(ip, port, TYPE_IMAGE, file.name, file.length(), TransferProfile.NORMAL, hexKey, connectMs,
-            { FileInputStream(file) }, onProgress)
-    }
+    /** Socket buffers for the standard (1 MiB) and fast (4 MiB) chunk sizes; the frame is identical. */
+    private const val STANDARD_SOCKET_BUFFER = 2 * 1024 * 1024
+    private const val FAST_SOCKET_BUFFER = 4 * 1024 * 1024
+    private const val FAST_CHUNK_SIZE = 4 * 1_048_576
 
     // ── Probe ─────────────────────────────────────────────────────────────────
 
-    /**
-     * Tries to open a TCP connection to [ip]:[port] within [timeoutMs].
-     * Returns `true` if the Mac's server is reachable (same LAN / hotspot).
-     */
     private fun traceTcp(metadata: String) {
         runCatching {
             if (android.util.Log.isLoggable("CrossivaTCP", android.util.Log.DEBUG))
@@ -171,41 +36,31 @@ object CrossivaSender {
         }
     }
 
+    /**
+     * Tries to open a TCP connection to [ip]:[port] within [timeoutMs] and closes it without
+     * writing anything. Returns `true` if the Mac's server is reachable (same LAN / hotspot).
+     * Reachability is never trust: a payload still needs the authenticated exchange.
+     */
     fun probeTcp(ip: String, port: Int, timeoutMs: Int = 500): Boolean {
         return try {
             Socket().use { s ->
-                s.sendBufferSize = 8 * 1024 * 1024
                 s.connect(InetSocketAddress(ip, port), timeoutMs)
                 traceTcp("stage=probe connected=true frameLength=0 sessionExists=false responseExpected=false")
                 true
             }
         } catch (e: Exception) {
-            if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) android.util.Log.d("CrossivaEndpoint", "socketTarget=$ip:$port failureClass=${e.javaClass.simpleName}")
+            traceTcp("stage=probe connected=false failureClass=${e.javaClass.simpleName}")
             false
         }
     }
 
-    // ── Private helpers ───────────────────────────────────────────────────────
-
-    /** Opens a connection and writes one v2 transfer of exactly [totalSize] plaintext bytes. */
-    private suspend fun stream(
-        ip:          String,
-        port:        Int,
-        type:        Byte,
-        fileName:    String?,
-        totalSize:   Long,
-        profile:     TransferProfile,
-        hexKey:      String,
-        connectMs:   Int,
-        source:      () -> java.io.InputStream,
-        onProgress:  (Float, String) -> Unit = { _, _ -> }
-    ) = streamFrame(ip, port, type, fileName, totalSize, profile.chunkSize, profile.socketBufferSize,
-        hexKey, connectMs, source, onPayloadStarted = {}, onBytes = {}, onProgress = onProgress)
+    // ── Authenticated transfer ────────────────────────────────────────────────
 
     /**
      * Coordinator entry point: one authenticated TCP v2 transfer with an explicit chunk size.
      * [onPayloadStarted] runs after the socket connects and immediately before the first
-     * authenticated byte is written; [onBytes] reports plaintext bytes sent.
+     * authenticated byte is written (it may throw to abort); [onBytes] reports plaintext bytes
+     * sent. Errors propagate unchanged; the caller maps them into the domain model.
      */
     suspend fun sendAuthenticated(
         ip: String,
@@ -219,28 +74,8 @@ object CrossivaSender {
         onPayloadStarted: () -> Unit,
         onBytes: (Long) -> Unit,
         connectMs: Int = 3_000
-    ) {
-        val buffer = if (chunkSize >= TransferProfile.ULTRA_FAST.chunkSize) TransferProfile.ULTRA_FAST.socketBufferSize
-            else TransferProfile.NORMAL.socketBufferSize
-        streamFrame(ip, port, type, fileName, totalSize, chunkSize, buffer, hexKey, connectMs, source,
-            onPayloadStarted, onBytes)
-    }
-
-    private suspend fun streamFrame(
-        ip:          String,
-        port:        Int,
-        type:        Byte,
-        fileName:    String?,
-        totalSize:   Long,
-        chunkSize:   Int,
-        socketBufferSize: Int,
-        hexKey:      String,
-        connectMs:   Int,
-        source:      () -> java.io.InputStream,
-        onPayloadStarted: () -> Unit,
-        onBytes:     (Long) -> Unit,
-        onProgress:  (Float, String) -> Unit = { _, _ -> }
     ) = withContext(Dispatchers.IO) {
+        val bufferSize = if (chunkSize >= FAST_CHUNK_SIZE) FAST_SOCKET_BUFFER else STANDARD_SOCKET_BUFFER
         val rootKey = TcpFrameProtocol.rootKey(hexKey)
         val header = TcpFrameProtocol.Header(
             type        = type,
@@ -254,39 +89,24 @@ object CrossivaSender {
 
         Socket().use { socket ->
             socket.tcpNoDelay = true // Disable Nagle's algorithm
-            socket.sendBufferSize = socketBufferSize
-            socket.receiveBufferSize = socketBufferSize
+            socket.sendBufferSize = bufferSize
+            socket.receiveBufferSize = bufferSize
             socket.connect(InetSocketAddress(ip, port), connectMs)
-            traceTcp("stage=transfer connected=true keyAvailable=true sessionExists=true frameLength=${TcpFrameProtocol.FIXED_PREFIX_LENGTH + header.fileName.size + TcpFrameProtocol.MAC_LENGTH} sessionFingerprint=${java.security.MessageDigest.getInstance("SHA-256").digest(header.sessionId).take(8).joinToString("") { "%02x".format(it) }} responseExpected=false")
+            traceTcp("stage=transfer connected=true keyAvailable=true sessionExists=true frameLength=${TcpFrameProtocol.FIXED_PREFIX_LENGTH + header.fileName.size + TcpFrameProtocol.MAC_LENGTH} responseExpected=false")
             socket.soTimeout = 30_000  // 30 s read/write timeout
 
             val out = java.io.BufferedOutputStream(socket.getOutputStream(), chunkSize)
-            var lastUpdate = System.currentTimeMillis()
-            var lastSent = 0L
             try {
                 source().use { input ->
                     onPayloadStarted()
-                    TcpFrameProtocol.writeTransfer(out, rootKey, header, input, isActive = { isActive }) { sent ->
-                        onBytes(sent)
-                        val now = System.currentTimeMillis()
-                        val diff = now - lastUpdate
-                        if (diff > 500) {
-                            val speedMbps = ((sent - lastSent) * 1000L / diff) / (1024.0 * 1024.0)
-                            onProgress(sent.toFloat() / totalSize.toFloat(), String.format("%.1f MB/s", speedMbps))
-                            lastUpdate = now
-                            lastSent = sent
-                        }
-                    }
+                    TcpFrameProtocol.writeTransfer(out, rootKey, header, input, isActive = { isActive }, onProgress = onBytes)
                 }
                 traceTcp("stage=transfer writeCompleted=true")
-                onProgress(1f, "0 MB/s")
             } catch (e: TcpFrameProtocol.FrameException) {
                 traceTcp("stage=transfer writeCompleted=false error=${e.reason}")
-                Log.e(TAG, "Transfer aborted: ${e.reason}")
                 throw e
             } catch (e: Exception) {
-                traceTcp("stage=transfer connected=true writeCompleted=false error=${e.javaClass.simpleName}")
-                Log.e(TAG, "Error streaming file: ${e.message}")
+                traceTcp("stage=transfer writeCompleted=false error=${e.javaClass.simpleName}")
                 throw e
             }
         }

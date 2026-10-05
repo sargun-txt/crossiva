@@ -144,3 +144,34 @@ function peerWakeMessage(token) {
 
 module.exports.isValidWakeRequest = isValidWakeRequest;
 module.exports.peerWakeMessage = peerWakeMessage;
+
+// Admin SDK messaging error codes → Crossiva domain codes
+// (protocol/crossiva-errors-v1.json `mappings.fcmServer`). Logs carry only the
+// mapped code, never tokens or message bodies.
+const FCM_SERVER_ERRORS = {
+  "messaging/registration-token-not-registered": "token_invalid",
+  "messaging/invalid-registration-token": "token_invalid",
+  "messaging/invalid-argument": "cloud_rejected",
+  "messaging/mismatched-credential": "region_mismatch",
+  "messaging/sender-id-mismatch": "region_mismatch",
+  "messaging/third-party-auth-error": "cloud_permission_denied",
+  "messaging/quota-exceeded": "cloud_unavailable",
+  "messaging/message-rate-exceeded": "cloud_unavailable",
+  "messaging/server-unavailable": "cloud_unavailable",
+  "messaging/unavailable": "cloud_unavailable",
+  "messaging/internal-error": "cloud_unavailable",
+  "messaging/unknown-error": "cloud_unavailable",
+};
+
+/**
+ * Maps an Admin SDK messaging error code to a stable Crossiva domain code.
+ * @param {*} code error.code from firebase-admin messaging
+ * @return {string} domain code
+ */
+function classifyMessagingError(code) {
+  const known = typeof code === "string" &&
+    Object.prototype.hasOwnProperty.call(FCM_SERVER_ERRORS, code);
+  return known ? FCM_SERVER_ERRORS[code] : "cloud_unavailable";
+}
+
+module.exports.classifyMessagingError = classifyMessagingError;

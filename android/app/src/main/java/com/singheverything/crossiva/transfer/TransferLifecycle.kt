@@ -1,5 +1,8 @@
 package com.singheverything.crossiva.transfer
 
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.LogToken
+
 /**
  * Authoritative transfer lifecycle shared with macOS (`protocol/transfer-lifecycle-v1.json`).
  *
@@ -7,7 +10,7 @@ package com.singheverything.crossiva.transfer
  * authenticated TCP v2 header and start in [RECEIVING]. Terminal states never change again:
  * repeating the same terminal state is an idempotent no-op, any other change is rejected.
  */
-enum class TransferState(val wire: String) {
+enum class TransferState(val wire: String) : LogToken {
     QUEUED("queued"),
     VALIDATING("validating"),
     WAKING_PEER("wakingPeer"),
@@ -23,54 +26,31 @@ enum class TransferState(val wire: String) {
     CANCELLED("cancelled");
 
     val isTerminal: Boolean get() = this == COMPLETED || this == FAILED || this == CANCELLED
+    override val logToken: String get() = wire
 
     companion object {
         fun fromWire(value: String): TransferState? = entries.firstOrNull { it.wire == value }
     }
 }
 
-enum class TransferDirection(val wire: String) { OUTBOUND("outbound"), INBOUND("inbound") }
+enum class TransferDirection(val wire: String) : LogToken {
+    OUTBOUND("outbound"), INBOUND("inbound");
+    override val logToken: String get() = wire
+}
 
 /** User-visible content category. Large files are files whose size needs `largeFile`. */
-enum class ContentKind(val wire: String) {
+enum class ContentKind(val wire: String) : LogToken {
     TEXT("text"), OTP("otp"), IMAGE("image"), FILE("file");
+    override val logToken: String get() = wire
     companion object { fun fromWire(value: String) = entries.firstOrNull { it.wire == value } }
 }
 
 /** Data-plane transport actually used. Only authenticated TCP v2 may carry payloads. */
-enum class DataTransport(val wire: String) {
+enum class DataTransport(val wire: String) : LogToken {
     NONE("none"), TCP_V2("tcpV2");
+    override val logToken: String get() = wire
     companion object { fun fromWire(value: String) = entries.firstOrNull { it.wire == value } ?: NONE }
 }
-
-/** Stable transfer-domain failure codes. Platform exceptions are mapped into these. */
-enum class TransferFailure(val wire: String, val retryable: Boolean) {
-    PEER_UNTRUSTED("peer_untrusted", false),
-    PEER_REVOKED("peer_revoked", false),
-    KEY_UNAVAILABLE("key_unavailable", false),
-    POLICY_BLOCKED("policy_blocked", false),
-    NOT_NEGOTIATED("not_negotiated", true),
-    CAPABILITY_UNSUPPORTED("capability_unsupported", false),
-    PAYLOAD_TOO_LARGE("payload_too_large", false),
-    PEER_UNREACHABLE("peer_unreachable", true),
-    WAKE_FAILED("wake_failed", true),
-    CONNECTION_TIMEOUT("connection_timeout", true),
-    TRANSIENT_DISCONNECT("transient_disconnect", true),
-    AUTHENTICATION_FAILED("authentication_failed", false),
-    PROTOCOL_INCOMPATIBLE("protocol_incompatible", false),
-    REPLAY_REJECTED("replay_rejected", false),
-    INTEGRITY_FAILED("integrity_failed", false),
-    IO_FAILED("io_failed", false),
-    CANCELLED("cancelled", false),
-    INTERRUPTED("interrupted", false),
-    UNKNOWN("unknown", false);
-
-    companion object { fun fromWire(value: String) = entries.firstOrNull { it.wire == value } }
-}
-
-/** A domain failure raised by transport ports; never carries payload or key material. */
-class TransferException(val failure: TransferFailure, val detail: String = failure.wire) :
-    Exception(detail)
 
 data class TransitionResult(val from: TransferState, val to: TransferState, val legal: Boolean) {
     val changed: Boolean get() = legal && from != to
@@ -128,7 +108,7 @@ data class TransferRecord(
     val startedAtMs: Long? = null,
     val completedAtMs: Long? = null,
     val retryCount: Int = 0,
-    val failureCode: TransferFailure? = null,
+    val failureCode: CrossivaError? = null,
     val integrityVerified: Boolean = false,
     val resumeSupported: Boolean = false,
     val payloadStarted: Boolean = false,

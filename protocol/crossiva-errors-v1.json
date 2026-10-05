@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "description": "Crossiva domain error model. Every platform, BLE, Firebase, file and coordinator error maps to exactly one code here. UI and business logic consume these codes, never raw exceptions. Codes are stable machine identifiers: never rename or reuse one.",
+  "domains": [
+    "trust",
+    "policy",
+    "capability",
+    "transport",
+    "transfer",
+    "cloud",
+    "internal"
+  ],
+  "severities": [
+    "info",
+    "warning",
+    "error",
+    "critical"
+  ],
+  "categories": [
+    "pairing",
+    "settings",
+    "compatibility",
+    "connection",
+    "security",
+    "storage",
+    "transfer",
+    "cancelled",
+    "cloud"
+  ],
+  "recoveries": [
+    "none",
+    "retry",
+    "pair_again",
+    "update_apps",
+    "check_connection",
+    "change_settings",
+    "send_smaller",
+    "check_storage",
+    "sign_in"
+  ],
+  "errors": {
+    "peer_untrusted": {
+      "domain": "trust",
+      "retryable": false,
+      "severity": "error",
+      "category": "pairing",
+      "recovery": "pair_again"
+    },
+    "peer_revoked": {
+      "domain": "trust",
+      "retryable": false,
+      "severity": "error",
+      "category": "pairing",
+      "recovery": "pair_again"
+    },
+    "key_unavailable": {
+      "domain": "trust",
+      "retryable": false,
+      "severity": "error",
+      "category": "pairing",
+      "recovery": "pair_again"
+    },
+    "policy_blocked": {
+      "domain": "policy",
+      "retryable": false,
+      "severity": "info",
+      "category": "settings",
+      "recovery": "change_settings"
+    },
+    "not_negotiated": {
+      "domain": "capability",
+      "retryable": true,
+      "severity": "warning",
+      "category": "connection",
+      "recovery": "retry"
+    },
+    "capability_unsupported": {
+      "domain": "capability",
+      "retryable": false,
+      "severity": "warning",
+      "category": "compatibility",
+      "recovery": "update_apps"
+    },
+    "payload_too_large": {
+      "domain": "capability",
+      "retryable": false,
+      "severity": "warning",
+      "category": "compatibility",
+      "recovery": "send_smaller"
+    },
+    "protocol_incompatible": {
+      "domain": "capability",
+      "retryable": false,
+      "severity": "error",
+      "category": "compatibility",
+      "recovery": "update_apps"
+    },
+    "peer_unreachable": {
+      "domain": "transport",
+      "retryable": true,
+      "severity": "warning",
+      "category": "connection",
+      "recovery": "check_connection"
+    },
+    "wake_failed": {
+      "domain": "transport",
+      "retryable": true,
+      "severity": "warning",
+      "category": "connection",
+      "recovery": "check_connection"
+    },
+    "connection_timeout": {
+      "domain": "transport",
+      "retryable": true,
+      "severity": "warning",
+      "category": "connection",
+      "recovery": "retry"
+    },
+    "connection_closed": {
+      "domain": "transport",
+      "retryable": true,
+      "severity": "warning",
+      "category": "connection",
+      "recovery": "retry"
+    },
+    "authentication_failed": {
+      "domain": "transport",
+      "retryable": false,
+      "severity": "critical",
+      "category": "security",
+      "recovery": "pair_again"
+    },
+    "replay_rejected": {
+      "domain": "transport",
+      "retryable": false,
+      "severity": "critical",
+      "category": "security",
+      "recovery": "retry"
+    },
+    "session_mismatch": {
+      "domain": "transport",
+      "retryable": false,
+      "severity": "critical",
+      "category": "security",
+      "recovery": "retry"
+    },
+    "integrity_failed": {
+      "domain": "transfer",
+      "retryable": false,
+      "severity": "critical",
+      "category": "security",
+      "recovery": "retry"
+    },
+    "io_failed": {
+      "domain": "transfer",
+      "retryable": false,
+      "severity": "error",
+      "category": "storage",
+      "recovery": "check_storage"
+    },
+    "interrupted": {
+      "domain": "transfer",
+      "retryable": false,
+      "severity": "warning",
+      "category": "transfer",
+      "recovery": "retry"
+    },
+    "cancelled": {
+      "domain": "transfer",
+      "retryable": false,
+      "severity": "info",
+      "category": "cancelled",
+      "recovery": "none"
+    },
+    "duplicate_suppressed": {
+      "domain": "transfer",
+      "retryable": false,
+      "severity": "info",
+      "category": "transfer",
+      "recovery": "none"
+    },
+    "cloud_unavailable": {
+      "domain": "cloud",
+      "retryable": true,
+      "severity": "warning",
+      "category": "cloud",
+      "recovery": "check_connection"
+    },
+    "cloud_permission_denied": {
+      "domain": "cloud",
+      "retryable": false,
+      "severity": "error",
+      "category": "cloud",
+      "recovery": "pair_again"
+    },
+    "cloud_rejected": {
+      "domain": "cloud",
+      "retryable": false,
+      "severity": "error",
+      "category": "cloud",
+      "recovery": "update_apps"
+    },
+    "token_invalid": {
+      "domain": "cloud",
+      "retryable": false,
+      "severity": "error",
+      "category": "cloud",
+      "recovery": "sign_in"
+    },
+    "region_mismatch": {
+      "domain": "cloud",
+      "retryable": false,
+      "severity": "error",
+      "category": "cloud",
+      "recovery": "pair_again"
+    },
+    "unknown": {
+      "domain": "internal",
+      "retryable": false,
+      "severity": "error",
+      "category": "transfer",
+      "recovery": "retry"
+    }
+  },
+  "retiredCodes": {
+    "transient_disconnect": "connection_closed"
+  },
+  "journalFailureCodes": [
+    "peer_untrusted",
+    "peer_revoked",
+    "key_unavailable",
+    "policy_blocked",
+    "not_negotiated",
+    "capability_unsupported",
+    "payload_too_large",
+    "protocol_incompatible",
+    "peer_unreachable",
+    "wake_failed",
+    "connection_timeout",
+    "connection_closed",
+    "authentication_failed",
+    "replay_rejected",
+    "session_mismatch",
+    "integrity_failed",
+    "io_failed",
+    "interrupted",
+    "cancelled",
+    "cloud_unavailable",
+    "cloud_permission_denied",
+    "cloud_rejected",
+    "token_invalid",
+    "region_mismatch",
+    "unknown"
+  ],
+  "mappings": {
+    "frame": {
+      "legacyProtocol": "protocol_incompatible",
+      "badMagic": "protocol_incompatible",
+      "malformedHeader": "protocol_incompatible",
+      "unsupportedVersion": "protocol_incompatible",
+      "unknownType": "protocol_incompatible",
+      "badReserved": "protocol_incompatible",
+      "invalidTotalSize": "protocol_incompatible",
+      "invalidChunkSize": "protocol_incompatible",
+      "invalidNameLength": "protocol_incompatible",
+      "invalidSessionId": "protocol_incompatible",
+      "invalidControlFrame": "protocol_incompatible",
+      "badMac": "authentication_failed",
+      "wrongDirection": "authentication_failed",
+      "staleTimestamp": "authentication_failed",
+      "badKey": "authentication_failed",
+      "wrongSetupSession": "session_mismatch",
+      "replayed": "replay_rejected",
+      "chunkLengthMismatch": "integrity_failed",
+      "chunkIndexOutOfRange": "integrity_failed",
+      "chunkAuthenticationFailed": "integrity_failed",
+      "sourceSizeMismatch": "integrity_failed",
+      "incomplete": "interrupted"
+    },
+    "frameSenderOverrides": {
+      "sourceSizeMismatch": "io_failed"
+    },
+    "ble": {
+      "badMagic": "protocol_incompatible",
+      "unsupportedVersion": "protocol_incompatible",
+      "malformedEnvelope": "protocol_incompatible",
+      "unknownType": "protocol_incompatible",
+      "badReserved": "protocol_incompatible",
+      "invalidLength": "protocol_incompatible",
+      "invalidMessageId": "protocol_incompatible",
+      "malformedPayload": "protocol_incompatible",
+      "unexpectedField": "protocol_incompatible",
+      "missingField": "protocol_incompatible",
+      "invalidValue": "protocol_incompatible",
+      "unexpectedType": "protocol_incompatible",
+      "wrongDirection": "authentication_failed",
+      "badMac": "authentication_failed",
+      "staleTimestamp": "authentication_failed",
+      "replayed": "replay_rejected",
+      "notPaired": "peer_untrusted"
+    },
+    "bleMacOnly": {
+      "uncorrelatedResponse": "session_mismatch"
+    },
+    "setupOutcome": {
+      "unreachable": "peer_unreachable",
+      "unverified": "authentication_failed",
+      "incompatible": "protocol_incompatible"
+    },
+    "posix": {
+      "ECONNREFUSED": "peer_unreachable",
+      "EHOSTUNREACH": "peer_unreachable",
+      "ENETUNREACH": "peer_unreachable",
+      "EHOSTDOWN": "peer_unreachable",
+      "ENETDOWN": "peer_unreachable",
+      "EADDRNOTAVAIL": "peer_unreachable",
+      "ETIMEDOUT": "connection_timeout",
+      "ECONNRESET": "connection_closed",
+      "EPIPE": "connection_closed",
+      "ENOTCONN": "connection_closed",
+      "ECONNABORTED": "connection_closed",
+      "ECANCELED": "cancelled",
+      "ENOSPC": "io_failed",
+      "EDQUOT": "io_failed",
+      "EACCES": "io_failed",
+      "EPERM": "io_failed",
+      "EROFS": "io_failed",
+      "EIO": "io_failed",
+      "ENOENT": "io_failed",
+      "EEXIST": "io_failed",
+      "EFBIG": "io_failed"
+    },
+    "socket": {
+      "refused": "peer_unreachable",
+      "noRoute": "peer_unreachable",
+      "unknownHost": "peer_unreachable",
+      "timeout": "connection_timeout",
+      "reset": "connection_closed",
+      "endOfStream": "connection_closed",
+      "closed": "connection_closed",
+      "cancelled": "cancelled"
+    },
+    "file": {
+      "notFound": "io_failed",
+      "permissionDenied": "io_failed",
+      "noSpace": "io_failed",
+      "readOnly": "io_failed",
+      "exists": "io_failed",
+      "securityDenied": "io_failed"
+    },
+    "crypto": {
+      "badTag": "integrity_failed",
+      "invalidKey": "key_unavailable",
+      "malformedKey": "key_unavailable"
+    },
+    "firestore": {
+      "OK": null,
+      "CANCELLED": "cancelled",
+      "UNKNOWN": "cloud_unavailable",
+      "INVALID_ARGUMENT": "cloud_rejected",
+      "DEADLINE_EXCEEDED": "cloud_unavailable",
+      "NOT_FOUND": "cloud_rejected",
+      "ALREADY_EXISTS": "cloud_rejected",
+      "PERMISSION_DENIED": "cloud_permission_denied",
+      "RESOURCE_EXHAUSTED": "cloud_unavailable",
+      "FAILED_PRECONDITION": "cloud_rejected",
+      "ABORTED": "cloud_unavailable",
+      "OUT_OF_RANGE": "cloud_rejected",
+      "UNIMPLEMENTED": "cloud_rejected",
+      "INTERNAL": "cloud_unavailable",
+      "UNAVAILABLE": "cloud_unavailable",
+      "DATA_LOSS": "cloud_unavailable",
+      "UNAUTHENTICATED": "token_invalid"
+    },
+    "firestoreGrpcNumbers": {
+      "1": "CANCELLED",
+      "2": "UNKNOWN",
+      "3": "INVALID_ARGUMENT",
+      "4": "DEADLINE_EXCEEDED",
+      "5": "NOT_FOUND",
+      "6": "ALREADY_EXISTS",
+      "7": "PERMISSION_DENIED",
+      "8": "RESOURCE_EXHAUSTED",
+      "9": "FAILED_PRECONDITION",
+      "10": "ABORTED",
+      "11": "OUT_OF_RANGE",
+      "12": "UNIMPLEMENTED",
+      "13": "INTERNAL",
+      "14": "UNAVAILABLE",
+      "15": "DATA_LOSS",
+      "16": "UNAUTHENTICATED"
+    },
+    "firebaseAuth": {
+      "network": "cloud_unavailable",
+      "tooManyRequests": "cloud_unavailable",
+      "internal": "cloud_unavailable",
+      "userTokenExpired": "token_invalid",
+      "invalidUserToken": "token_invalid",
+      "userDisabled": "token_invalid",
+      "userNotFound": "token_invalid",
+      "appNotAuthorized": "region_mismatch",
+      "invalidApiKey": "region_mismatch"
+    },
+    "firebaseAuthMacCodes": {
+      "17020": "network",
+      "17010": "tooManyRequests",
+      "17999": "internal",
+      "17021": "userTokenExpired",
+      "17017": "invalidUserToken",
+      "17005": "userDisabled",
+      "17011": "userNotFound",
+      "17028": "appNotAuthorized",
+      "17023": "invalidApiKey"
+    },
+    "fcmClient": {
+      "SERVICE_NOT_AVAILABLE": "cloud_unavailable",
+      "INTERNAL_SERVER_ERROR": "cloud_unavailable",
+      "TOO_MANY_REGISTRATIONS": "cloud_unavailable",
+      "AUTHENTICATION_FAILED": "token_invalid",
+      "INVALID_SENDER": "region_mismatch",
+      "MISSING_INSTANCEID_SERVICE": "cloud_unavailable",
+      "PHONE_REGISTRATION_ERROR": "cloud_unavailable"
+    },
+    "fcmServer": {
+      "messaging/registration-token-not-registered": "token_invalid",
+      "messaging/invalid-registration-token": "token_invalid",
+      "messaging/invalid-argument": "cloud_rejected",
+      "messaging/mismatched-credential": "region_mismatch",
+      "messaging/sender-id-mismatch": "region_mismatch",
+      "messaging/third-party-auth-error": "cloud_permission_denied",
+      "messaging/quota-exceeded": "cloud_unavailable",
+      "messaging/message-rate-exceeded": "cloud_unavailable",
+      "messaging/server-unavailable": "cloud_unavailable",
+      "messaging/unavailable": "cloud_unavailable",
+      "messaging/internal-error": "cloud_unavailable",
+      "messaging/unknown-error": "cloud_unavailable"
+    },
+    "region": {
+      "projectMismatch": "region_mismatch",
+      "unknownRegion": "region_mismatch",
+      "regionChanged": "region_mismatch"
+    }
+  },
+  "userCopy": {
+    "note": "Every code has user-facing copy chosen by category and recovery action; UI never shows exception text."
+  }
+}

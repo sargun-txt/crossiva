@@ -1,5 +1,8 @@
 package com.singheverything.crossiva
 
+import com.singheverything.crossiva.domain.CrossivaEvent
+import com.singheverything.crossiva.domain.CrossivaLog
+import com.singheverything.crossiva.domain.SafeValue
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -292,14 +295,16 @@ object DeviceManager {
                 val key = prefs.getString(KEY_ENCRYPTION_KEY, null)
                 if (id.isNullOrBlank() || peer.isNullOrBlank() || key.isNullOrBlank()) {
                     persistTrustPhase(prefs, TrustPhase.REVOKED)
-                    Log.w("CrossivaTrust", "TRUST_STATE old=$old new=REVOKED reason=inconsistent_record")
+                    CrossivaLog.emit(CrossivaEvent.TRUST_STATE, "old" to SafeValue.of(old),
+                        "new" to SafeValue.of(TrustPhase.REVOKED), "reason" to SafeValue.reason("inconsistent_record"))
                     return TrustTransition(old, TrustPhase.REVOKED, old != TrustPhase.REVOKED)
                 }
                 persistTrustPhase(prefs, result.to)
             }
         }
         if (result.changed) {
-            Log.i("CrossivaTrust", "TRUST_STATE old=${result.from} new=${result.to} reason=$reason")
+            CrossivaLog.emit(CrossivaEvent.TRUST_STATE, "old" to SafeValue.of(result.from),
+                "new" to SafeValue.of(result.to), "reason" to SafeValue.reason(reason))
             // Trust wins over transfers: losing trust aborts every active transfer.
             com.singheverything.crossiva.transfer.CrossivaTransfers.onTrustChanged(result.to)
         }

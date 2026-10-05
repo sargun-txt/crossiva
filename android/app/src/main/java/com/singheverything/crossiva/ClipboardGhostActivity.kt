@@ -373,7 +373,7 @@ class ClipboardGhostActivity : Activity() {
         val imageFile = java.io.File(filePath)
         try {
             if (!imageFile.exists() || imageFile.length() == 0L) {
-                Log.e(TAG, "Staged image file missing or empty: $filePath")
+                Log.e(TAG, "Staged image file missing or empty")
                 return
             }
             val uri = androidx.core.content.FileProvider.getUriForFile(

@@ -114,7 +114,7 @@ object AppUpdateInstaller {
         val path  = prefs.getString(KEY_APK_PATH, null) ?: return
         val file  = File(path)
         if (!file.exists()) {
-            Log.e(TAG, "Cached APK not found: $path — clearing stale entry")
+            Log.e(TAG, "Cached APK not found — clearing stale entry")
             clearReadyApk(context)
             return
         }

@@ -48,6 +48,9 @@ class CapabilityNegotiationTest {
     }
     @Test fun unsupportedTransferFailsBeforeSocketCreation() {
         PeerCapabilityStore.acceptAuthenticated("peer", "old", NegotiatedCapabilities(setOf("tcpV2"), setOf("text"), emptySet(), 1024, 1024, 0, 1))
-        try { PeerCapabilityStore.require("file"); fail("expected gate") } catch (_: IllegalStateException) {}
+        // The coordinator's gate reads the store; it is the only transfer capability check.
+        assertEquals(com.singheverything.crossiva.domain.CrossivaError.CAPABILITY_UNSUPPORTED,
+            com.singheverything.crossiva.transfer.TransferGates.capabilityGate(PeerCapabilityStore.negotiatedFor("peer"),
+                com.singheverything.crossiva.transfer.ContentKind.FILE, 10))
     }
 }

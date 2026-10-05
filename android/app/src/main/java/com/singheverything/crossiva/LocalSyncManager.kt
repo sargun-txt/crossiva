@@ -19,7 +19,8 @@ import kotlinx.coroutines.flow.takeWhile
 import com.singheverything.crossiva.transfer.ContentKind
 import com.singheverything.crossiva.transfer.CrossivaTransfers
 import com.singheverything.crossiva.transfer.OutgoingItem
-import com.singheverything.crossiva.transfer.TransferFailure
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaErrorCopy
 import com.singheverything.crossiva.transfer.TransferRecord
 import com.singheverything.crossiva.transfer.TransferState
 import kotlinx.coroutines.launch
@@ -236,22 +237,8 @@ object LocalSyncManager {
         TransferState.CANCELLED -> SyncState.Failed("Cancelled by user")
     }
 
-    /** Stable failure code → user-facing text (no raw exceptions). */
-    fun userMessage(code: TransferFailure?): String = when (code) {
-        TransferFailure.PEER_UNREACHABLE, TransferFailure.WAKE_FAILED -> "Mac isn't reachable. Connect both devices to the same Wi-Fi."
-        TransferFailure.CONNECTION_TIMEOUT, TransferFailure.TRANSIENT_DISCONNECT -> "Connection timed out"
-        TransferFailure.INTERRUPTED -> "Transfer was interrupted"
-        TransferFailure.CAPABILITY_UNSUPPORTED, TransferFailure.NOT_NEGOTIATED -> "Your Mac doesn't support this yet. Update Crossiva on both devices."
-        TransferFailure.PAYLOAD_TOO_LARGE -> "Too large for your Mac"
-        TransferFailure.PEER_UNTRUSTED, TransferFailure.PEER_REVOKED, TransferFailure.KEY_UNAVAILABLE -> "Pair again to keep syncing"
-        TransferFailure.AUTHENTICATION_FAILED, TransferFailure.REPLAY_REJECTED, TransferFailure.INTEGRITY_FAILED ->
-            "Secure connection could not be verified"
-        TransferFailure.PROTOCOL_INCOMPATIBLE -> "Update required on one of your devices"
-        TransferFailure.POLICY_BLOCKED -> "Sending is turned off"
-        TransferFailure.IO_FAILED -> "Couldn't read the file"
-        TransferFailure.CANCELLED -> "Cancelled by user"
-        TransferFailure.UNKNOWN, null -> "Transfer failed"
-    }
+    /** Domain error → user-facing text ([CrossivaErrorCopy]); never exception text. */
+    fun userMessage(code: CrossivaError?): String = CrossivaErrorCopy.message(code)
 
     private fun displayName(context: Context, uri: Uri): String? =
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -434,7 +421,7 @@ object LocalSyncManager {
         val ssid = if (rawSsid.isNullOrBlank()) null else if (rawSsid == "<unknown ssid>") (if (info.networkId != -1) "Wi-Fi Connected" else null) else rawSsid
         val deviceName = DeviceManager.getAndroidDeviceName(context)
 
-        val ping = WakeupPing(androidIp, TCP_PORT, payloadSize, type, null, battery, ssid, deviceName)
+        val ping = WakeupPing(androidIp, TCP_PORT, payloadSize, type, battery, ssid, deviceName)
         WakeupPingSender.send(
             context  = context,
             ping     = ping,
@@ -651,7 +638,7 @@ object LocalSyncManager {
             try {
                 acquire()
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to acquire multicast lock: ${e.message}")
+                Log.w(TAG, "Failed to acquire multicast lock: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -662,7 +649,7 @@ object LocalSyncManager {
             if (multicastLock != null) {
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to release multicast lock: ${e.message}")
+            Log.w(TAG, "Failed to release multicast lock: ${e.javaClass.simpleName}")
         } finally {
             multicastLock = null
         }

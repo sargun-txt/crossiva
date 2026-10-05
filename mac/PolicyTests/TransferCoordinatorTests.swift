@@ -71,7 +71,7 @@ nonisolated final class TransferSim: TrustPort, CapabilityPort, PeerLinkPort, Wa
     lazy var coordinator = PeerTransportCoordinator(
         journal: journal, trust: self, capabilities: self, link: self, wake: self, policy: self, retry: retry,
         now: { [clock] in clock.value }, sleeper: { [clock] ms in clock.value += ms; await Task.yield() },
-        log: { [weak self] in self?.logLine($0) }, stepTimeoutMs: stepTimeoutMs)
+        stepTimeoutMs: stepTimeoutMs)
     let stepTimeoutMs: Int64
 
     init(phase: TrustPhase = .localReady, hybrid: Bool = false, caps initial: NegotiatedCapabilities? = baselineCaps(),
@@ -173,9 +173,7 @@ func runTransferCoordinatorTests() {
         check(!TransferLifecycle.isLegal(TransferState(rawValue: pair[0])!, TransferState(rawValue: pair[1])!), "illegal \(pair[0])->\(pair[1])")
     }
     check(Set((fx["retryEdges"] as! [[String]])) == Set(TransferLifecycle.retryEdges.map { $0.map(\.rawValue) }), "retry edges match")
-    let failures = fx["failures"] as! [String: [String: Bool]]
-    check(Set(failures.keys) == Set(TransferFailure.allCases.map(\.rawValue)), "failure taxonomy matches")
-    for f in TransferFailure.allCases { check(failures[f.rawValue]!["retryable"] == f.retryable, "retryable flag \(f.rawValue)") }
+    check(fx["errorModel"] as? String == "crossiva-errors-v1.json", "taxonomy lives in the error model fixture")
     let rp = fx["retryPolicy"] as! [String: Any]; let policy = RetryPolicy()
     check((rp["maxAttempts"] as! Int) == policy.maxAttempts && Int64(rp["baseBackoffMs"] as! Int) == policy.baseBackoffMs &&
           Int64(rp["maxBackoffMs"] as! Int) == policy.maxBackoffMs && Int64(rp["wakeWaitMs"] as! Int) == policy.wakeWaitMs &&
@@ -213,14 +211,6 @@ func runTransferCoordinatorTests() {
                                  negotiatedMaxChunk: c["maxChunkSize"] as! Int, preferFast: c["preferFast"] as! Bool) == c["expect"] as! Int,
               "chunk selection \(c)")
     }
-    let mapping = fx["frameErrorMapping"] as! [String: String]
-    let swiftErrors: [(String, TcpFrameError)] = [("legacyProtocol", .legacyProtocol), ("badMagic", .badMagic), ("malformedHeader", .malformedHeader),
-        ("unsupportedVersion", .unsupportedVersion), ("unknownType", .unknownType), ("wrongDirection", .wrongDirection), ("badReserved", .badReserved),
-        ("invalidTotalSize", .invalidTotalSize), ("invalidChunkSize", .invalidChunkSize), ("invalidNameLength", .invalidNameLength),
-        ("invalidSessionId", .invalidSessionId), ("badMac", .badMac), ("staleTimestamp", .staleTimestamp), ("replayed", .replayed),
-        ("chunkLengthMismatch", .chunkLengthMismatch), ("chunkIndexOutOfRange", .chunkIndexOutOfRange),
-        ("invalidControlFrame", .invalidControlFrame), ("chunkAuthenticationFailed", .chunkAuthenticationFailed)]
-    for (name, error) in swiftErrors { check(mapping[name] == InboundTransfers.failure(for: error).rawValue, "frame mapping \(name)") }
     check((fx["dataPlaneTransports"] as! [String]) == ["tcpV2"], "data plane is tcpV2 only")
     check(DataTransport.allCases.allSatisfy { !(fx["forbiddenDataPlane"] as! [String]).contains($0.rawValue) }, "no forbidden data transport")
 
@@ -374,13 +364,13 @@ private func runCoordinatorSimulations() {
     }
     do {
         let s = TransferSim()
-        s.sendScript = [{ _ in throw TransferFailure.transientDisconnect }]
+        s.sendScript = [{ _ in throw CrossivaError.connectionClosed }]
         let r = s.finish(s.send(.text("retry")).transferId)
         check(r?.state == .completed && r?.retryCount == 1 && s.sendCount == 2, "transient failure before payload retried once")
     }
     do {
         let s = TransferSim()
-        s.sendScript = [{ l in try startPayload(s, l); throw TransferFailure.transientDisconnect }]
+        s.sendScript = [{ l in try startPayload(s, l); throw CrossivaError.connectionClosed }]
         let r = s.finish(s.send(file(10_000_000)).transferId)
         check(r?.failureCode == .interrupted && s.sendCount == 1, "failure after payload start is interrupted, not resent \(String(describing: r?.failureCode)) sends=\(s.sendCount) ev=\(s.events)")
     }
@@ -399,12 +389,12 @@ private func runCoordinatorSimulations() {
         let r = s.finish(s.send(.text("secret")).transferId)
         check(r?.failureCode == (p == .revoked ? .peerRevoked : .peerUntrusted) && s.events.isEmpty && s.wakes.isEmpty, "\(p.rawValue) never starts")
     }
-    for (outcome, failure) in [(AuthOutcome.unverified, TransferFailure.authenticationFailed), (.incompatible, .protocolIncompatible)] {
+    for (outcome, failure) in [(AuthOutcome.unverified, CrossivaError.authenticationFailed), (.incompatible, .protocolIncompatible)] {
         let s = TransferSim(caps: nil); s.authScript = [{ outcome }]
         let r = s.finish(s.send(.text("x")).transferId)
         check(r?.failureCode == failure && s.sendCount == 0, "unauthenticated setup never sends (\(failure.rawValue))")
     }
-    for failure in [TransferFailure.authenticationFailed, .replayRejected, .integrityFailed, .protocolIncompatible] {
+    for failure in [CrossivaError.authenticationFailed, .replayRejected, .integrityFailed, .protocolIncompatible] {
         let s = TransferSim(); s.sendScript = [{ _ in throw failure }]
         let r = s.finish(s.send(.text("x")).transferId)
         check(r?.failureCode == failure && s.sendCount == 1 && r?.retryCount == 0, "\(failure.rawValue) not retried")
@@ -491,7 +481,7 @@ private func runCoordinatorSimulations() {
     do {
         let s = TransferSim()
         let stale = Box<PayloadListener?>(nil)
-        s.sendScript = [{ l in stale.value = l; throw TransferFailure.transientDisconnect }]
+        s.sendScript = [{ l in stale.value = l; throw CrossivaError.connectionClosed }]
         let r = s.finish(s.send(.text("x")).transferId)!
         stale.value?.progress(999)
         check(s.journal.get(r.transferId)?.state == .completed && s.journal.transition(r.transferId, to: .sending, reason: "stale") == nil,
@@ -526,4 +516,44 @@ func runDataPlaneInvariantChecks() {
     let keys = Set(try! NSRegularExpression(pattern: #""([A-Za-z]+)":"#).matches(in: block, range: NSRange(block.startIndex..., in: block))
         .map { String(block[Range($0.range(at: 1), in: block)!]) })
     check(keys == ["pairingId", "sourceUid", "reason", "timestamp"], "wake requests carry control fields only")
+
+    // Firestore writes: control plane only. The Mac never writes clipboard/file payloads or OTP relay documents.
+    let writeRegex = try! NSRegularExpression(pattern: #"collection\("(\w+)"\)(?:\.document\([^)]*\))?\s*\.(addDocument|setData|updateData)\("#)
+    var written = Set<String>()
+    for (_, text) in sources {
+        for m in writeRegex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            written.insert(String(text[Range(m.range(at: 1), in: text)!]))
+        }
+    }
+    check(written == ["wakeRequests", "pairings"], "Mac Firestore writes are control plane only: \(written)")
+    check(matches(#"collection\("notifications"\)[\s\S]{0,300}?\.(addDocument|setData|updateData)\("#).isEmpty,
+          "the OTP relay exception is never written by the Mac")
+    check(matches(#"FirebaseStorage|putData\(|putFile\("#).isEmpty, "no Firebase Storage payload path")
+
+    // BLE: control plane only. No outbound push carries content-bearing fields.
+    check(matches(#"push\([^)\n]*\.(content|directPayload)\s*:"#).isEmpty, "no outbound BLE content fields")
+    check(matches(#"push\(\.pushText"#).isEmpty, "no outbound BLE pushText")
+
+    // Only the coordinator's link opens a payload stream, from inside MacPeerLink.
+    let link = wake.components(separatedBy: "final class MacPeerLink")[1].components(separatedBy: "final class MacCloudWake")[0]
+    check(link.contains("CrossivaServer.shared.streamToAndroid("), "streamToAndroid is called from MacPeerLink")
+    check(matches(#"func uploadClipboard|sendViaFirestore|sendDirectBLE"#).isEmpty, "legacy payload paths are gone")
+
+    // Logs never interpolate content, identifiers or secrets.
+    let sensitive = try! NSRegularExpression(pattern: #"(?i)(clipboard|content|plaintext|otpcode|decryptedotp|\btoken|fcmtoken|secret|hexkey|\bkey\b|filename|\.path\b|\burl\b|password|hmac|\buid\b|currentUid|pairingId|macUid|payload|text\b)"#)
+    let safe = try! NSRegularExpression(pattern: #"(fingerprint|Fingerprint|payloadTypeName|\.count\b|\.isEmpty|!= nil|\.uuidString|== nil)"#)
+    let interpolation = try! NSRegularExpression(pattern: #"\\\(([^()]*(?:\([^()]*\))?[^()]*)\)"#)
+    var leaks: [String] = []
+    for (name, text) in sources {
+        for line in text.components(separatedBy: "\n") where line.contains("print(") || line.contains("NSLog(") || line.contains(".record(") {
+            var exprs = interpolation.matches(in: line, range: NSRange(line.startIndex..., in: line))
+                .map { String(line[Range($0.range(at: 1), in: line)!]) }
+            if line.contains("NSLog("), let args = line.components(separatedBy: "\", ").dropFirst().first { exprs += args.components(separatedBy: ", ") }
+            for expr in exprs {
+                let r = NSRange(expr.startIndex..., in: expr)
+                if sensitive.firstMatch(in: expr, range: r) != nil && safe.firstMatch(in: expr, range: r) == nil { leaks.append("\(name): \(expr)") }
+            }
+        }
+    }
+    check(leaks.isEmpty, "sensitive values interpolated into logs: \(leaks)")
 }

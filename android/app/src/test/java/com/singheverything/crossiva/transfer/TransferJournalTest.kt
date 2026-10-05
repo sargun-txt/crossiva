@@ -1,5 +1,8 @@
 package com.singheverything.crossiva.transfer
 
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaException
+
 import com.singheverything.crossiva.TcpFrameProtocol
 import com.singheverything.crossiva.TrustPhase
 import org.json.JSONObject
@@ -42,13 +45,13 @@ class TransferJournalTest {
         assertTrue(logs.any { it.startsWith("TRANSFER_STATE_REJECTED") })
 
         val f = j.createOutbound("peer", ContentKind.TEXT, 1).transferId
-        j.transition(f, TransferState.FAILED, "x", TransferFailure.PEER_UNREACHABLE)
+        j.transition(f, TransferState.FAILED, "x", CrossivaError.PEER_UNREACHABLE)
         assertNull(j.transition(f, TransferState.VERIFYING, "regress"))
         val c = j.createOutbound("peer", ContentKind.TEXT, 1).transferId
         j.transition(c, TransferState.CANCELLED, "x")
         assertNull(j.transition(c, TransferState.COMPLETED, "regress"))
-        assertEquals(TransferFailure.CANCELLED, j.get(c)!!.failureCode)
-        assertEquals(TransferFailure.UNKNOWN, journal().let { jj ->
+        assertEquals(CrossivaError.CANCELLED, j.get(c)!!.failureCode)
+        assertEquals(CrossivaError.UNKNOWN, journal().let { jj ->
             val x = jj.createOutbound("p", ContentKind.TEXT, 1).transferId; jj.transition(x, TransferState.FAILED, "no code")!!.failureCode })
     }
 
@@ -56,7 +59,7 @@ class TransferJournalTest {
         val store = InMemoryJournalStore()
         val j = journal(store)
         val id = j.createOutbound("abcd1234", ContentKind.OTP, 6).transferId
-        j.transition(id, TransferState.VALIDATING, "t"); j.recordRetry(id, TransferFailure.CONNECTION_TIMEOUT)
+        j.transition(id, TransferState.VALIDATING, "t"); j.recordRetry(id, CrossivaError.CONNECTION_TIMEOUT)
         val restored = journal(store).get(id)!!
         assertEquals(TransferState.VALIDATING, restored.state)
         assertEquals(1, restored.retryCount)
@@ -90,12 +93,12 @@ class TransferJournalTest {
         assertTrue(inbound.verified(id, 100, 100)); assertTrue(inbound.committing(id)); assertTrue(inbound.completed(id))
         val record = j.get(id)!!
         assertTrue(record.integrityVerified)
-        inbound.cancelled(id); inbound.failed(id, TransferFailure.IO_FAILED)
+        inbound.cancelled(id); inbound.failed(id, CrossivaError.IO_FAILED)
         assertEquals(TransferState.COMPLETED, j.get(id)!!.state)
 
         val short = inbound.begin("peer", ContentKind.FILE, 100)
         assertFalse(inbound.verified(short, 99, 100))
-        assertEquals(TransferFailure.INTERRUPTED, j.get(short)!!.failureCode)
+        assertEquals(CrossivaError.INTERRUPTED, j.get(short)!!.failureCode)
         assertFalse(j.get(short)!!.integrityVerified)
 
         val committing = inbound.begin("peer", ContentKind.FILE, 1)
@@ -105,9 +108,9 @@ class TransferJournalTest {
 
     @Test fun frameReasonsMapForEveryCodecError() {
         TcpFrameProtocol.Reason.entries.forEach { assertNotNull(InboundTransfers.failureFor(it)) }
-        assertEquals(TransferFailure.AUTHENTICATION_FAILED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.BAD_MAC))
-        assertEquals(TransferFailure.REPLAY_REJECTED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.REPLAYED))
-        assertEquals(TransferFailure.INTEGRITY_FAILED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.CHUNK_AUTHENTICATION_FAILED))
+        assertEquals(CrossivaError.AUTHENTICATION_FAILED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.BAD_MAC))
+        assertEquals(CrossivaError.REPLAY_REJECTED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.REPLAYED))
+        assertEquals(CrossivaError.INTEGRITY_FAILED, InboundTransfers.failureFor(TcpFrameProtocol.Reason.CHUNK_AUTHENTICATION_FAILED))
         assertEquals(ContentKind.IMAGE, InboundTransfers.kindFor(TcpFrameProtocol.TYPE_IMAGE))
         assertEquals(ContentKind.OTP, InboundTransfers.kindFor(TcpFrameProtocol.TYPE_TEXT, isOtp = true))
     }
@@ -124,7 +127,7 @@ class TransferJournalTest {
             repeat(40) {
                 val target = TransferState.entries.random(random)
                 val before = j.get(id)!!.state
-                val result = j.transition(id, target, "fuzz", TransferFailure.UNKNOWN)
+                val result = j.transition(id, target, "fuzz", CrossivaError.UNKNOWN)
                 val after = j.get(id)!!.state
                 if (before.isTerminal) assertEquals(before, after)
                 if (result == null) assertEquals(before, after) else assertTrue(TransferLifecycle.transition(before, target).legal)
@@ -139,8 +142,8 @@ class TransferJournalTest {
 
     @Test fun propertyRandomFaultRunsPreserveSecurityInvariants() {
         val random = Random(7)
-        val faults = listOf(TransferFailure.TRANSIENT_DISCONNECT, TransferFailure.CONNECTION_TIMEOUT, TransferFailure.AUTHENTICATION_FAILED,
-            TransferFailure.REPLAY_REJECTED, TransferFailure.INTEGRITY_FAILED, TransferFailure.IO_FAILED, TransferFailure.PEER_UNREACHABLE)
+        val faults = listOf(CrossivaError.CONNECTION_CLOSED, CrossivaError.CONNECTION_TIMEOUT, CrossivaError.AUTHENTICATION_FAILED,
+            CrossivaError.REPLAY_REJECTED, CrossivaError.INTEGRITY_FAILED, CrossivaError.IO_FAILED, CrossivaError.PEER_UNREACHABLE)
         repeat(60) { run ->
             val phase = listOf(TrustPhase.LOCAL_READY, TrustPhase.BACKGROUND_READY, TrustPhase.TRUSTED, TrustPhase.REVOKED, TrustPhase.UNPAIRED).random(random)
             val s = TransferSimulation(phase = phase, hybrid = random.nextBoolean(),
@@ -148,7 +151,7 @@ class TransferJournalTest {
             try {
                 repeat(random.nextInt(0, 3)) {
                     val fault = faults.random(random); val afterStart = random.nextBoolean()
-                    s.sendScript += { l -> if (afterStart) l.onPayloadStarted(); throw TransferException(fault) }
+                    s.sendScript += { l -> if (afterStart) l.onPayloadStarted(); throw CrossivaException(fault) }
                 }
                 if (random.nextInt(4) == 0) s.resolveScript += { null }
                 if (random.nextInt(5) == 0) s.authScript += { AuthOutcome.UNVERIFIED }

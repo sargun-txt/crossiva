@@ -1,5 +1,8 @@
 package com.singheverything.crossiva.transfer
 
+import com.singheverything.crossiva.domain.CrossivaError
+import com.singheverything.crossiva.domain.CrossivaException
+
 import com.singheverything.crossiva.TrustPhase
 import kotlinx.coroutines.delay
 import org.junit.After
@@ -63,14 +66,14 @@ class PeerTransportCoordinatorTest {
         val s = sim { capsByPeer[TransferSimulation.peer.peerId] = TransferSimulation.textOnlyCaps() }
         val record = s.awaitTerminal(s.send(file(10)).transferId)
         assertEquals(TransferState.FAILED, record.state)
-        assertEquals(TransferFailure.CAPABILITY_UNSUPPORTED, record.failureCode)
+        assertEquals(CrossivaError.CAPABILITY_UNSUPPORTED, record.failureCode)
         assertTrue("no resolve, wake or send for a known-unsupported item", s.events.isEmpty())
     }
 
     @Test fun oversizePayloadFailsWithoutSending() {
         val s = sim { capsByPeer[TransferSimulation.peer.peerId] = TransferSimulation.textOnlyCaps() }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x".repeat(2048))).transferId)
-        assertEquals(TransferFailure.PAYLOAD_TOO_LARGE, record.failureCode)
+        assertEquals(CrossivaError.PAYLOAD_TOO_LARGE, record.failureCode)
         assertEquals(0, s.sendCount())
     }
 
@@ -101,7 +104,7 @@ class PeerTransportCoordinatorTest {
         val s = sim(factory = { TransferSimulation(phase = TrustPhase.BACKGROUND_READY, hybrid = true) }) { defaultResolve = { null } }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("nobody home")).transferId)
         assertEquals(TransferState.FAILED, record.state)
-        assertEquals(TransferFailure.PEER_UNREACHABLE, record.failureCode)
+        assertEquals(CrossivaError.PEER_UNREACHABLE, record.failureCode)
         assertEquals(s.retry.maxAttempts - 1, record.retryCount)
         assertEquals(0, s.sendCount())
         assertTrue("wake attempts are bounded", s.wakes.size <= s.retry.maxAttempts)
@@ -110,12 +113,12 @@ class PeerTransportCoordinatorTest {
     @Test fun localOnlyPeerIsNeverWoken() {
         val s = sim { defaultResolve = { null } }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("local")).transferId)
-        assertEquals(TransferFailure.PEER_UNREACHABLE, record.failureCode)
+        assertEquals(CrossivaError.PEER_UNREACHABLE, record.failureCode)
         assertTrue(s.wakes.isEmpty())
     }
 
     @Test fun transientFailureBeforePayloadIsRetriedOnce() {
-        val s = sim { sendScript += { _ -> throw TransferException(TransferFailure.TRANSIENT_DISCONNECT) } }
+        val s = sim { sendScript += { _ -> throw CrossivaException(CrossivaError.CONNECTION_CLOSED) } }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("retry me")).transferId)
         assertEquals(TransferState.COMPLETED, record.state)
         assertEquals(1, record.retryCount)
@@ -123,10 +126,38 @@ class PeerTransportCoordinatorTest {
         assertEquals(1, s.events.count { it == "payload_flushed" })
     }
 
+    @Test fun rawPlatformErrorsFromPortsAreMappedAndRetriedLikeDomainErrors() {
+        // Pre-payload: a raw socket error is classified (ECONNREFUSED → peer_unreachable) and retried.
+        val s = sim { repeat(3) { sendScript += { _ -> throw java.net.ConnectException("connect failed: ECONNREFUSED") } } }
+        val record = s.awaitTerminal(s.send(OutgoingItem.Text("raw")).transferId)
+        assertEquals(CrossivaError.PEER_UNREACHABLE, record.failureCode)
+        assertEquals(3, s.sendCount())
+        assertEquals(2, record.retryCount)
+        // After payload start: a raw I/O fault is an interruption, never resent.
+        s.sendScript += { l -> l.onPayloadStarted(); throw java.io.IOException("recvfrom failed: ECONNRESET") }
+        val interrupted = s.awaitTerminal(s.send(file(5_000_000, identity = "content://doc/raw")).transferId)
+        assertEquals(CrossivaError.INTERRUPTED, interrupted.failureCode)
+        assertEquals(4, s.sendCount())
+        // Unknown runtime errors are contained as `unknown` and never retried.
+        s.sendScript += { _ -> throw IllegalStateException("bug") }
+        val unknown = s.awaitTerminal(s.send(OutgoingItem.Text("bug")).transferId)
+        assertEquals(CrossivaError.UNKNOWN, unknown.failureCode)
+        assertEquals(5, s.sendCount())
+    }
+
+    @Test fun securityFailuresAreNeverRetried() {
+        for (error in CrossivaError.entries.filter { it.category == com.singheverything.crossiva.domain.UserCategory.SECURITY }) {
+            val s = sim { sendScript += { _ -> throw CrossivaException(error) } }
+            val record = s.awaitTerminal(s.send(OutgoingItem.Text("sec-${error.code}")).transferId)
+            assertEquals(error, record.failureCode)
+            assertEquals(error.code, 1, s.sendCount())
+        }
+    }
+
     @Test fun failureAfterPayloadStartIsInterruptedAndNeverAutoResent() {
-        val s = sim { sendScript += { l -> l.onPayloadStarted(); throw TransferException(TransferFailure.TRANSIENT_DISCONNECT) } }
+        val s = sim { sendScript += { l -> l.onPayloadStarted(); throw CrossivaException(CrossivaError.CONNECTION_CLOSED) } }
         val record = s.awaitTerminal(s.send(file(10_000_000)).transferId)
-        assertEquals(TransferFailure.INTERRUPTED, record.failureCode)
+        assertEquals(CrossivaError.INTERRUPTED, record.failureCode)
         assertEquals(1, s.sendCount())
         assertEquals(0, record.retryCount)
     }
@@ -204,7 +235,7 @@ class PeerTransportCoordinatorTest {
             s.coordinator.cancel(t.transferId)
             val record = s.awaitTerminal(t.transferId)
             assertEquals(TransferState.CANCELLED, record.state)
-            assertEquals(TransferFailure.CANCELLED, record.failureCode)
+            assertEquals(CrossivaError.CANCELLED, record.failureCode)
             assertFalse(s.events.contains("payload_flushed"))
         }
     }
@@ -234,7 +265,7 @@ class PeerTransportCoordinatorTest {
         assertEquals(TransferState.SENDING, restarted.get(inflight.transferId)!!.state)
         val reconciled = restarted.reconcileAfterRestart()
         assertEquals(listOf(inflight.transferId), reconciled.map { it.transferId })
-        assertEquals(TransferFailure.INTERRUPTED, restarted.get(inflight.transferId)!!.failureCode)
+        assertEquals(CrossivaError.INTERRUPTED, restarted.get(inflight.transferId)!!.failureCode)
         assertEquals(TransferState.COMPLETED, restarted.get(completed.transferId)!!.state)
         assertTrue("reconciliation is idempotent", restarted.reconcileAfterRestart().isEmpty())
         assertFalse("never auto-resumed", restarted.get(inflight.transferId)!!.resumeSupported)
@@ -246,7 +277,7 @@ class PeerTransportCoordinatorTest {
         for (phase in listOf(TrustPhase.REVOKED, TrustPhase.UNPAIRED, TrustPhase.PROOF_VERIFIED, TrustPhase.QR_PRESENTED, TrustPhase.DISCOVERABLE)) {
             val s = sim(factory = { TransferSimulation(phase = phase, hybrid = true) })
             val record = s.awaitTerminal(s.send(OutgoingItem.Text("secret")).transferId)
-            assertEquals(phase.name, if (phase == TrustPhase.REVOKED) TransferFailure.PEER_REVOKED else TransferFailure.PEER_UNTRUSTED, record.failureCode)
+            assertEquals(phase.name, if (phase == TrustPhase.REVOKED) CrossivaError.PEER_REVOKED else CrossivaError.PEER_UNTRUSTED, record.failureCode)
             assertTrue(phase.name, s.events.isEmpty())
             assertTrue(s.wakes.isEmpty())
         }
@@ -254,15 +285,15 @@ class PeerTransportCoordinatorTest {
 
     @Test fun missingKeyOrPolicyBlockFailsClosed() {
         val noKey = sim { keyAvailable = false }
-        assertEquals(TransferFailure.KEY_UNAVAILABLE, noKey.awaitTerminal(noKey.send(OutgoingItem.Text("a")).transferId).failureCode)
+        assertEquals(CrossivaError.KEY_UNAVAILABLE, noKey.awaitTerminal(noKey.send(OutgoingItem.Text("a")).transferId).failureCode)
         val blocked = sim { policyAllowed = false }
-        assertEquals(TransferFailure.POLICY_BLOCKED, blocked.awaitTerminal(blocked.send(OutgoingItem.Text("a")).transferId).failureCode)
+        assertEquals(CrossivaError.POLICY_BLOCKED, blocked.awaitTerminal(blocked.send(OutgoingItem.Text("a")).transferId).failureCode)
         assertEquals(0, noKey.events.size + blocked.events.size)
     }
 
     @Test fun unauthenticatedOrForgedSetupNeverSendsPayloadAndIsNotRetried() {
-        for ((outcome, failure) in listOf(AuthOutcome.UNVERIFIED to TransferFailure.AUTHENTICATION_FAILED,
-                AuthOutcome.INCOMPATIBLE to TransferFailure.PROTOCOL_INCOMPATIBLE)) {
+        for ((outcome, failure) in listOf(AuthOutcome.UNVERIFIED to CrossivaError.AUTHENTICATION_FAILED,
+                AuthOutcome.INCOMPATIBLE to CrossivaError.PROTOCOL_INCOMPATIBLE)) {
             val s = sim(factory = { TransferSimulation(initialCaps = null) }) { authScript += { outcome } }
             val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
             assertEquals(failure, record.failureCode)
@@ -272,9 +303,9 @@ class PeerTransportCoordinatorTest {
     }
 
     @Test fun badHmacReplayStaleAndIntegrityFailuresAreNonRetryable() {
-        for (failure in listOf(TransferFailure.AUTHENTICATION_FAILED, TransferFailure.REPLAY_REJECTED,
-                TransferFailure.INTEGRITY_FAILED, TransferFailure.PROTOCOL_INCOMPATIBLE)) {
-            val s = sim { sendScript += { _ -> throw TransferException(failure) } }
+        for (failure in listOf(CrossivaError.AUTHENTICATION_FAILED, CrossivaError.REPLAY_REJECTED,
+                CrossivaError.INTEGRITY_FAILED, CrossivaError.PROTOCOL_INCOMPATIBLE)) {
+            val s = sim { sendScript += { _ -> throw CrossivaException(failure) } }
             val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
             assertEquals(failure, record.failureCode)
             assertEquals(1, s.sendCount())
@@ -288,21 +319,21 @@ class PeerTransportCoordinatorTest {
             authScript += { AuthOutcome.UNVERIFIED }
         }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
-        assertEquals(TransferFailure.AUTHENTICATION_FAILED, record.failureCode)
+        assertEquals(CrossivaError.AUTHENTICATION_FAILED, record.failureCode)
         assertEquals(0, s.sendCount())
     }
 
     @Test fun capabilityMismatchDiscoveredDuringSetupBlocksPayload() {
         val s = sim(factory = { TransferSimulation(initialCaps = null) }) { capsGrantedOnAuth = TransferSimulation.textOnlyCaps() }
         val record = s.awaitTerminal(s.send(image()).transferId)
-        assertEquals(TransferFailure.CAPABILITY_UNSUPPORTED, record.failureCode)
+        assertEquals(CrossivaError.CAPABILITY_UNSUPPORTED, record.failureCode)
         assertEquals(0, s.sendCount())
     }
 
     @Test fun setupThatGrantsNoCapabilitiesIsNotNegotiated() {
         val s = sim(factory = { TransferSimulation(initialCaps = null) }) { capsGrantedOnAuth = null }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
-        assertEquals(TransferFailure.NOT_NEGOTIATED, record.failureCode)
+        assertEquals(CrossivaError.NOT_NEGOTIATED, record.failureCode)
         assertEquals(0, s.sendCount())
     }
 
@@ -310,7 +341,7 @@ class PeerTransportCoordinatorTest {
         val s = sim(factory = { TransferSimulation(phase = TrustPhase.BACKGROUND_READY, hybrid = true) }) { defaultResolve = { null } }
         val secret = "my-clipboard-secret-123456"
         val record = s.awaitTerminal(s.send(OutgoingItem.Text(secret)).transferId)
-        assertEquals(TransferFailure.PEER_UNREACHABLE, record.failureCode)
+        assertEquals(CrossivaError.PEER_UNREACHABLE, record.failureCode)
         assertTrue(s.wakes.isNotEmpty())
         assertTrue("wake requests carry only a peer digest and a reason",
             s.wakes.all { it.toString().contains(TransferSimulation.peer.journalRef) && !it.toString().contains(secret) })
@@ -368,12 +399,12 @@ class PeerTransportCoordinatorTest {
         s.coordinator.onTrustChanged(TrustPhase.REVOKED)
         val record = s.awaitTerminal(t.transferId)
         assertEquals(TransferState.FAILED, record.state)
-        assertEquals(TransferFailure.PEER_REVOKED, record.failureCode)
+        assertEquals(CrossivaError.PEER_REVOKED, record.failureCode)
         Thread.sleep(30)
-        assertEquals("cancellation callback did not overwrite the failure", TransferFailure.PEER_REVOKED, s.journal.get(t.transferId)!!.failureCode)
+        assertEquals("cancellation callback did not overwrite the failure", CrossivaError.PEER_REVOKED, s.journal.get(t.transferId)!!.failureCode)
         // A new send after revocation never reaches the link.
         val after = s.awaitTerminal(s.send(OutgoingItem.Text("post-revoke")).transferId)
-        assertEquals(TransferFailure.PEER_REVOKED, after.failureCode)
+        assertEquals(CrossivaError.PEER_REVOKED, after.failureCode)
         assertEquals(1, s.sendCount())
     }
 
@@ -381,7 +412,7 @@ class PeerTransportCoordinatorTest {
         val s = sim(factory = { TransferSimulation(initialCaps = null) })
         s.authScript += { s.phase = TrustPhase.REVOKED; AuthOutcome.VERIFIED }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
-        assertEquals(TransferFailure.PEER_REVOKED, record.failureCode)
+        assertEquals(CrossivaError.PEER_REVOKED, record.failureCode)
         assertEquals(0, s.sendCount())
     }
 
@@ -389,7 +420,7 @@ class PeerTransportCoordinatorTest {
         // First attempt fails before payload; its late progress callback arrives after the retry.
         var staleListener: PayloadListener? = null
         val s = sim {
-            sendScript += { l -> staleListener = l; throw TransferException(TransferFailure.TRANSIENT_DISCONNECT) }
+            sendScript += { l -> staleListener = l; throw CrossivaException(CrossivaError.CONNECTION_CLOSED) }
         }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
         assertEquals(TransferState.COMPLETED, record.state)
@@ -400,10 +431,10 @@ class PeerTransportCoordinatorTest {
     }
 
     @Test fun networkChangeDuringSendBeforeAndAfterPayload() {
-        val before = sim { sendScript += { _ -> throw TransferException(TransferFailure.CONNECTION_TIMEOUT) } }
+        val before = sim { sendScript += { _ -> throw CrossivaException(CrossivaError.CONNECTION_TIMEOUT) } }
         assertEquals(TransferState.COMPLETED, before.awaitTerminal(before.send(OutgoingItem.Text("a")).transferId).state)
-        val after = sim { sendScript += { l -> l.onPayloadStarted(); throw TransferException(TransferFailure.CONNECTION_TIMEOUT) } }
-        assertEquals(TransferFailure.INTERRUPTED, after.awaitTerminal(after.send(OutgoingItem.Text("a")).transferId).failureCode)
+        val after = sim { sendScript += { l -> l.onPayloadStarted(); throw CrossivaException(CrossivaError.CONNECTION_TIMEOUT) } }
+        assertEquals(CrossivaError.INTERRUPTED, after.awaitTerminal(after.send(OutgoingItem.Text("a")).transferId).failureCode)
     }
 
     @Test fun wakeCallbackRacingLocalDiscoveryUsesWhicheverArrivesFirst() {
@@ -423,7 +454,7 @@ class PeerTransportCoordinatorTest {
             defaultResolve = { null }; wakeResult = { false }
         }
         val record = s.awaitTerminal(s.send(OutgoingItem.Text("x")).transferId)
-        assertEquals(TransferFailure.WAKE_FAILED, record.failureCode)
+        assertEquals(CrossivaError.WAKE_FAILED, record.failureCode)
         assertEquals(s.retry.maxAttempts, s.wakes.size)
     }
 

@@ -35,14 +35,14 @@ nonisolated final class TransferStateSnapshot: @unchecked Sendable {
 nonisolated enum TransferRuntime {
     static let snapshot = TransferStateSnapshot()
     static let journal: TransferJournal = {
-        let journal = TransferJournal(store: UserDefaultsJournalStore(), log: { NSLog("%@", $0) })
+        let journal = TransferJournal(store: UserDefaultsJournalStore(), log: { CrossivaLog.sink($0) })
         journal.reconcileAfterRestart()
         return journal
     }()
     static let inbound = InboundTransfers(journal: journal)
     static let coordinator = PeerTransportCoordinator(
         journal: journal, trust: MacTrustPort(), capabilities: MacCapabilityPort(), link: MacPeerLink(),
-        wake: MacCloudWake(), policy: MacTransferPolicy(), log: { NSLog("%@", $0) })
+        wake: MacCloudWake(), policy: MacTransferPolicy())
 }
 
 nonisolated final class MacTrustPort: TrustPort, @unchecked Sendable {
@@ -130,7 +130,7 @@ nonisolated final class MacPeerLink: PeerLinkPort, @unchecked Sendable {
             if accessing { scopedURL = url }
             guard let handle = try? FileHandle(forReadingFrom: url) else {
                 if accessing { url.stopAccessingSecurityScopedResource() }
-                throw TransferFailure.ioFailed
+                throw CrossivaError.ioFailed
             }
             source = .init(handle: handle); typeCode = TransferTypeCode.file; name = fileName
         }
@@ -159,20 +159,18 @@ nonisolated final class MacPeerLink: PeerLinkPort, @unchecked Sendable {
         throw Self.map(result)
     }
 
+    /// Sender-side mapping into the domain model; `CancellationError` passes through.
     static func map(_ error: Error) -> Error {
-        if let failure = error as? TransferFailure { return failure }
-        guard let stream = error as? CrossivaServer.StreamError else { return TransferFailure.transientDisconnect }
+        guard let stream = error as? CrossivaServer.StreamError else {
+            let mapped = CrossivaErrors.from(error)
+            return mapped == .cancelled ? CancellationError() : mapped
+        }
         switch stream {
         case .cancelled: return CancellationError()
-        case .connectTimeout: return TransferFailure.connectionTimeout
-        case .sourceSizeMismatch: return TransferFailure.ioFailed
-        case .encryptionFailed: return TransferFailure.keyUnavailable
-        case .transport(let nw):
-            if case .posix(let code) = nw {
-                if code == .ECONNREFUSED || code == .EHOSTUNREACH || code == .ENETUNREACH { return TransferFailure.peerUnreachable }
-                if code == .ETIMEDOUT { return TransferFailure.connectionTimeout }
-            }
-            return TransferFailure.transientDisconnect
+        case .connectTimeout: return CrossivaError.connectionTimeout
+        case .sourceSizeMismatch: return CrossivaError.ioFailed
+        case .encryptionFailed: return CrossivaError.keyUnavailable
+        case .transport(let nw): return CrossivaErrors.network(nw)
         }
     }
 }
@@ -191,7 +189,10 @@ nonisolated final class MacCloudWake: WakePort, @unchecked Sendable {
                 FirebaseManager.shared.collection("wakeRequests").addDocument(data: [
                     "pairingId": pairingID, "sourceUid": uid, "reason": request.reason.rawValue,
                     "timestamp": FieldValue.serverTimestamp()
-                ]) { error in continuation.resume(returning: error == nil) }
+                ]) { error in
+                    if let error { CrossivaLog.cloudError("wake_request", error) }
+                    continuation.resume(returning: error == nil)
+                }
             }
         }
     }
@@ -235,6 +236,7 @@ final class CrossivaTransfers: ObservableObject {
                                         keyAvailable: KeychainHelper.getEncryptionKey()?.count == 64)
         if !phase.isTrusted { TransferRuntime.snapshot.setCapabilities(peerID: nil, nil) }
         TransferRuntime.coordinator.onTrustChanged(phase)
+        CrossivaServer.shared.onTrustChanged(phase)
     }
 
     @discardableResult
@@ -264,6 +266,11 @@ final class CrossivaTransfers: ObservableObject {
     }
 
     func cancel(_ transferId: String) { TransferRuntime.coordinator.cancel(transferId) }
+
+    /// User-facing status for a failed/cancelled record: domain copy only, never error text.
+    static func userMessage(for record: TransferRecord) -> String? {
+        record.state == .failed || record.state == .cancelled ? CrossivaErrorCopy.message(record.failureCode) : nil
+    }
 
     func cancelActiveOutbound() {
         for record in TransferRuntime.journal.active() where record.direction == .outbound {

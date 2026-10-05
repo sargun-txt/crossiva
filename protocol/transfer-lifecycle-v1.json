@@ -122,65 +122,6 @@
       "failed"
     ]
   ],
-  "failures": {
-    "peer_untrusted": {
-      "retryable": false
-    },
-    "peer_revoked": {
-      "retryable": false
-    },
-    "key_unavailable": {
-      "retryable": false
-    },
-    "policy_blocked": {
-      "retryable": false
-    },
-    "not_negotiated": {
-      "retryable": true
-    },
-    "capability_unsupported": {
-      "retryable": false
-    },
-    "payload_too_large": {
-      "retryable": false
-    },
-    "peer_unreachable": {
-      "retryable": true
-    },
-    "wake_failed": {
-      "retryable": true
-    },
-    "connection_timeout": {
-      "retryable": true
-    },
-    "transient_disconnect": {
-      "retryable": true
-    },
-    "authentication_failed": {
-      "retryable": false
-    },
-    "protocol_incompatible": {
-      "retryable": false
-    },
-    "replay_rejected": {
-      "retryable": false
-    },
-    "integrity_failed": {
-      "retryable": false
-    },
-    "io_failed": {
-      "retryable": false
-    },
-    "cancelled": {
-      "retryable": false
-    },
-    "interrupted": {
-      "retryable": false
-    },
-    "unknown": {
-      "retryable": false
-    }
-  },
   "retryPolicy": {
     "maxAttempts": 3,
     "baseBackoffMs": 500,
@@ -701,28 +642,5 @@
   "largeTransferThreshold": 52428800,
   "standardChunkSize": 1048576,
   "fastChunkSize": 4194304,
-  "frameErrorMapping": {
-    "legacyProtocol": "protocol_incompatible",
-    "badMagic": "protocol_incompatible",
-    "malformedHeader": "protocol_incompatible",
-    "unsupportedVersion": "protocol_incompatible",
-    "unknownType": "protocol_incompatible",
-    "badReserved": "protocol_incompatible",
-    "invalidTotalSize": "protocol_incompatible",
-    "invalidChunkSize": "protocol_incompatible",
-    "invalidNameLength": "protocol_incompatible",
-    "invalidSessionId": "protocol_incompatible",
-    "invalidControlFrame": "protocol_incompatible",
-    "badMac": "authentication_failed",
-    "wrongDirection": "authentication_failed",
-    "staleTimestamp": "authentication_failed",
-    "badKey": "authentication_failed",
-    "wrongSetupSession": "authentication_failed",
-    "replayed": "replay_rejected",
-    "chunkLengthMismatch": "integrity_failed",
-    "chunkIndexOutOfRange": "integrity_failed",
-    "chunkAuthenticationFailed": "integrity_failed",
-    "sourceSizeMismatch": "integrity_failed",
-    "incomplete": "interrupted"
-  }
+  "errorModel": "crossiva-errors-v1.json"
 }

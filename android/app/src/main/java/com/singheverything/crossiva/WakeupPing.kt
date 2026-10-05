@@ -31,7 +31,6 @@ data class WakeupPing(
     val tcpPort:     Int    = LocalSyncManager.TCP_PORT,
     val payloadSize: Long,
     val payloadType: String,  // "text" | "image" | "file"
-    val directPayload: String? = null,
     val battery: Int? = null,
     val network: String? = null,
     val deviceName: String? = null,
@@ -44,17 +43,17 @@ data class WakeupPing(
         if (isDiagnostic) BleControlProtocol.Type.DIAGNOSTIC
         else BleControlProtocol.Type.forAndroidPayloadType(payloadType)
 
-    /** TLV fields for the BLE v2 envelope. Free text is cleaned and length-limited. */
+    /**
+     * TLV fields for the BLE v2 envelope. Free text is cleaned and length-limited. BLE is control
+     * plane only: there is deliberately no way to attach content (`DIRECT_PAYLOAD`/`CONTENT`
+     * are decoded only for compatibility with older peers, never sent).
+     */
     fun toFields(): Map<BleControlProtocol.Field, ByteArray> {
         val f = LinkedHashMap<BleControlProtocol.Field, ByteArray>()
-        if (directPayload != null) {
-            f[BleControlProtocol.Field.DIRECT_PAYLOAD] = BleControlProtocol.utf8(directPayload)
-        } else {
-            if (localIp.isNotEmpty() && BleControlProtocol.isValidIpv4OrEmpty(localIp)) {
-                f[BleControlProtocol.Field.IP] = BleControlProtocol.utf8(localIp)
-            }
-            if (tcpPort in 1..65535) f[BleControlProtocol.Field.PORT] = BleControlProtocol.u16(tcpPort)
+        if (localIp.isNotEmpty() && BleControlProtocol.isValidIpv4OrEmpty(localIp)) {
+            f[BleControlProtocol.Field.IP] = BleControlProtocol.utf8(localIp)
         }
+        if (tcpPort in 1..65535) f[BleControlProtocol.Field.PORT] = BleControlProtocol.u16(tcpPort)
         f[BleControlProtocol.Field.SIZE] = BleControlProtocol.i64(payloadSize.coerceAtLeast(0))
         if (battery != null && battery in 0..100) f[BleControlProtocol.Field.BATTERY] = BleControlProtocol.u8(battery)
         network?.let { cleanText(it, 128) }?.let { f[BleControlProtocol.Field.NETWORK] = it }
@@ -235,7 +234,7 @@ object WakeupPingSender {
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     if (!writeAttempted) {
-                        Log.w(TAG, "BLE disconnected before write; resolvedIp=$resolvedMacIp, port=$resolvedMacPort")
+                        Log.w(TAG, "BLE disconnected before write; endpointResolved=${resolvedMacIp.isNotEmpty()}")
                         // Even if write wasn't confirmed, if we got the IP, partial success
                         if (resolvedMacIp.isNotEmpty()) {
                             onSent(resolvedMacIp, resolvedMacPort)

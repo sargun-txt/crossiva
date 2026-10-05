@@ -2,6 +2,7 @@ package com.singheverything.crossiva.transfer
 
 import com.singheverything.crossiva.NegotiatedCapabilities
 import com.singheverything.crossiva.TrustPhase
+import com.singheverything.crossiva.domain.CrossivaError
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -15,11 +16,11 @@ object TransferGates {
     const val IN_MEMORY_TOTAL_LIMIT = 128L * 1024 * 1024
 
     /** Trust, key and local policy: checked first, before connecting anywhere. */
-    fun preflight(phase: TrustPhase, keyAvailable: Boolean, policyAllowed: Boolean): TransferFailure? = when {
-        phase == TrustPhase.REVOKED -> TransferFailure.PEER_REVOKED
-        !phase.isTrusted -> TransferFailure.PEER_UNTRUSTED
-        !keyAvailable -> TransferFailure.KEY_UNAVAILABLE
-        !policyAllowed -> TransferFailure.POLICY_BLOCKED
+    fun preflight(phase: TrustPhase, keyAvailable: Boolean, policyAllowed: Boolean): CrossivaError? = when {
+        phase == TrustPhase.REVOKED -> CrossivaError.PEER_REVOKED
+        !phase.isTrusted -> CrossivaError.PEER_UNTRUSTED
+        !keyAvailable -> CrossivaError.KEY_UNAVAILABLE
+        !policyAllowed -> CrossivaError.POLICY_BLOCKED
         else -> null
     }
 
@@ -32,18 +33,18 @@ object TransferGates {
     }
 
     /** Capability and limit gate against the authenticated negotiation result. */
-    fun capabilityGate(caps: NegotiatedCapabilities?, kind: ContentKind, size: Long): TransferFailure? {
-        if (caps == null) return TransferFailure.NOT_NEGOTIATED
-        if ("tcpV2" !in caps.transports) return TransferFailure.PROTOCOL_INCOMPATIBLE
-        if (!requiredCapabilities(kind, size).all { caps.supports(it) }) return TransferFailure.CAPABILITY_UNSUPPORTED
+    fun capabilityGate(caps: NegotiatedCapabilities?, kind: ContentKind, size: Long): CrossivaError? {
+        if (caps == null) return CrossivaError.NOT_NEGOTIATED
+        if ("tcpV2" !in caps.transports) return CrossivaError.PROTOCOL_INCOMPATIBLE
+        if (!requiredCapabilities(kind, size).all { caps.supports(it) }) return CrossivaError.CAPABILITY_UNSUPPORTED
         val limit = if (kind == ContentKind.FILE) caps.maxFileSize else caps.maxFrameSize
-        if (size < 0 || size > limit) return TransferFailure.PAYLOAD_TOO_LARGE
+        if (size < 0 || size > limit) return CrossivaError.PAYLOAD_TOO_LARGE
         return null
     }
 
     /** Combined gate, in the order the coordinator applies it. */
     fun evaluate(phase: TrustPhase, caps: NegotiatedCapabilities?, kind: ContentKind, size: Long,
-                 keyAvailable: Boolean, policyAllowed: Boolean): TransferFailure? =
+                 keyAvailable: Boolean, policyAllowed: Boolean): CrossivaError? =
         preflight(phase, keyAvailable, policyAllowed) ?: capabilityGate(caps, kind, size)
 
     /**
@@ -86,7 +87,7 @@ data class RetryPolicy(
     }
 
     /** Automatic retry is allowed only before payload bytes were written and within budget. */
-    fun shouldRetry(failure: TransferFailure, attemptsMade: Int, payloadStarted: Boolean): Boolean =
+    fun shouldRetry(failure: CrossivaError, attemptsMade: Int, payloadStarted: Boolean): Boolean =
         failure.retryable && !payloadStarted && attemptsMade < maxAttempts
 }
 

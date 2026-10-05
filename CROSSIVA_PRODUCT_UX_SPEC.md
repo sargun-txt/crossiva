@@ -117,7 +117,7 @@ macOS (menu bar app; no Dock icon except while onboarding/Settings window is fro
 |---|---|---|---|
 | Authenticated, replay-checked BLE control message (`WakeupReceiver.apply` → `lastPing`) | Mac | ✅ VERIFIED authenticated | **Yes, once it carries a receive timestamp.** `WakeupPayload` has no timestamp today → **N1** |
 | BLE notify subscription by a central (`hasAndroidSubscriber`) | Mac | Exists, not `@Published` | **Only if subscription is tied to the authenticated peer.** CBCentral identity alone is not authentication → **VERIFY IMPLEMENTATION** |
-| `CrossivaServer.hasActiveClient` | Mac | ✅ VERIFIED **sticky**: set on any new connection, cleared only by `stop()` | **No. Must not be used.** |
+| `CrossivaServer.hasActiveClient` | Mac | Was sticky. **Fixed:** now true only while an authenticated TCP v2 connection is open; reset on disconnect, revocation and restart (`CROSSIVA_TRANSPORT_ARCHITECTURE.md` §7.1) | Only as "transfer in progress"; never as "connected" |
 | Authenticated TCP v2 transfer success (HMAC header + AES-GCM chunks + replay cache) | Both | ✅ VERIFIED protocol | Yes, at transfer completion time |
 | `MacPushReceiver.isSubscribed` (Android subscribed to the Mac's GATT notify) | Android | Exists, private | Shows BLE link-layer presence. Authentication of inbound pushes needs checking → **VERIFY IMPLEMENTATION** |
 | Authenticated inbound BLE message from Mac (setting, push, pingAck) | Android | Parsed by `BleControlProtocol.kt` | Yes, if verified authenticated → **VERIFY IMPLEMENTATION** + timestamp **N1** |
@@ -1117,7 +1117,7 @@ None of these is approved here. Each needs its own design and security review.
 | hybrid→local restart policy | `FcmTokenPolicy.requiresLocalRestart` |
 | Mac Firebase always configured at launch; region fixed per process; `google.com` probe | `FirebaseManager.swift` |
 | Crashlytics on Mac and Android | `CrossivaServer.swift:18,88`; `android/app/build.gradle.kts:6,96` |
-| `hasActiveClient` sticky | `CrossivaServer.swift:119-131` |
+| `hasActiveClient` sticky (fixed; see transport architecture §7.1) | `ActiveClientTracker.swift` |
 | `lastPing` set only from authenticated V2 messages; no timestamp field | `WakeupReceiver.swift:330-395, 473-483` |
 | No unpair message type | `BleControlProtocol.swift` `BleMessageType` |
 | Mac observes pairing doc deletion; Android doesn't | `PairingManager.swift:210-226`; `FirestoreManager.kt` listeners (clipboardItems, legacy fileTransfers only) |

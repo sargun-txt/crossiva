@@ -2,7 +2,8 @@ const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
 const {resolveWakeupTarget, resolveTokenRoute, wakeupMessage, peerWakeMessage,
-  isValidWakeRequest, TOKEN_MAX_AGE_MS} = require("./routing");
+  isValidWakeRequest, TOKEN_MAX_AGE_MS,
+  classifyMessagingError} = require("./routing");
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -152,7 +153,8 @@ async function sendToPairingMember(pairingId, destinationUid, messageFor) {
     await admin.messaging(sender).send(messageFor(route.token));
     console.log("Sent content-free wake push to the other member.");
   } catch (error) {
-    console.error("Error sending wake push.", error.code || "");
+    const domainCode = classifyMessagingError(error.code);
+    console.error(`CLOUD_ERROR op=fcm_send code=${domainCode}`);
     if (error.code === "messaging/registration-token-not-registered") {
       // Do not remove a newer refreshed token that arrived during this send.
       await db.runTransaction(async (transaction) => {

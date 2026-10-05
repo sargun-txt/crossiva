@@ -404,7 +404,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, MessagingDelegate, UNUserNot
         if let type = userInfo["type"] as? String, type == "peer_wake" {
             // Content-free control signal: the phone wants to reach this Mac peer-to-peer.
             // Make sure the authenticated TCP v2 listener and BLE control are up; nothing is fetched.
-            if PairingManager.shared.trustPhase.isTrusted {
+            let trusted = PairingManager.shared.trustPhase.isTrusted
+            CrossivaLog.emit(.wakeReceived, ("type", .reason("peer_wake")), ("trusted", .of(trusted)))
+            if trusted {
                 if !CrossivaServer.shared.isListening { CrossivaServer.shared.start() }
                 WakeupReceiver.shared.start()
             }
