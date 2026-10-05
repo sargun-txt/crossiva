@@ -18,7 +18,7 @@ import com.singheverything.crossiva.domain.CrossivaLog
 import com.singheverything.crossiva.domain.SafeValue
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import com.google.firebase.crashlytics.FirebaseCrashlytics
+import com.singheverything.crossiva.domain.CrashReports
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,8 +107,8 @@ object AndroidTcpReceiver {
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to open TCP server on port $port", e)
-            FirebaseCrashlytics.getInstance().recordException(e)
+            Log.e(TAG, "Failed to open TCP server on port $port: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
+            CrashReports.record("tcp_receiver", e)
             false
         }
     }
@@ -145,8 +145,8 @@ object AndroidTcpReceiver {
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to open TCP text-server on port $port", e)
-            FirebaseCrashlytics.getInstance().recordException(e)
+            Log.e(TAG, "Failed to open TCP text-server on port $port: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
+            CrashReports.record("tcp_receiver", e)
             false
         }
     }
@@ -203,7 +203,7 @@ object AndroidTcpReceiver {
 
         } catch (e: Exception) {
             Log.e(TAG, "receiveTextStream error: ${CrossivaErrors.detail(e)}")
-            FirebaseCrashlytics.getInstance().recordException(e)
+            CrashReports.record("tcp_receiver", e)
         } finally {
             client.runCatching { close() }
         }
@@ -421,7 +421,7 @@ object AndroidTcpReceiver {
                     }
                 }
                 Log.e(TAG, "receiveFile error: ${CrossivaErrors.detail(e)}")
-                FirebaseCrashlytics.getInstance().recordException(e)
+                CrashReports.record("tcp_receiver", e)
                 client.runCatching { close() }
                 activeClient = null
                 _isReceiving.value = false
@@ -537,7 +537,7 @@ object AndroidTcpReceiver {
             srcFile.copyTo(destFile, overwrite = true)
             Uri.fromFile(destFile)
         } catch (e: Exception) {
-            Log.e(TAG, "saveToPublicDownloads failed", e)
+            Log.e(TAG, "saveToPublicDownloads failed: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             null
         }
     }

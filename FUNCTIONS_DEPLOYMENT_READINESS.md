@@ -1,3 +1,156 @@
+# Crossiva cloud control plane — deployment readiness (2026-10-05)
+
+**Read-only plan.** Nothing in this section was executed. No API enablement, account creation, IAM change, rules publication, index creation, scheduler job or Functions deployment was performed. It supersedes the function inventory and the `notifyPairedDevice` rows in the 2026-10-03 sections below; those sections are kept as history.
+
+**Live state (last read-only verification, 2026-10-03; re-verify before acting):**
+- No Functions are deployed in any project.
+- Published Firestore rules are deny-all (CA and IN verified; US recorded as deny-all but partly unverified).
+- So no released client currently depends on any cloud path. The two behaviour changes below therefore break nothing that works today.
+
+## 1. Regions (authority: `protocol/regions-v1.json`)
+
+**Code that mirrors the fixture, each with a test against it:**
+- Android: `CrossivaRegions.kt`
+- macOS: `FirebaseRegion.swift`
+- Functions: `functions/regions.js`
+- Rules: the project allowlists, checked by `functions/test/regions.test.js`
+
+| Logical region | Firebase project | Auth client | Firestore client | FCM issuer | Firestore location | Functions region | Physical residency | Production-ready |
+|---|---|---|---|---|---|---|---|---|
+| CA | `crossiva-dev-ca` | default app | default app, `(default)` DB | `crossiva-dev-ca` | `northamerica-northeast2` | `northamerica-northeast2` | Canada (Toronto) | No (dev project) |
+| US | `crossiva-dev-us` | named app `CrossivaUS` | `CrossivaUS`, `(default)` DB | `crossiva-dev-ca` | `nam5` | `us-central1` | United States (nam5) | No (dev project) |
+| IN | `crossiva-dev-in` | named app `CrossivaIN` | `CrossivaIN`, `(default)` DB | `crossiva-dev-ca` | `nam5` | `us-central1` | **United States (nam5). Not India-hosted.** | No (dev project) |
+
+**Routing rules:**
+- **Logical region is not residency.** Do not claim Indian data residency: the IN database is in the US `nam5` multi-region.
+- **Push identity:** FCM is always issued by the Canada default app (`crossiva-dev-ca`), whatever the region.
+- **Fail closed on every routing mismatch.** Each of these raises `region_mismatch`:
+  - unknown region;
+  - missing regional config;
+  - wrong named app;
+  - wrong project;
+  - non-Canada default app (issuer mismatch);
+  - an Auth/Firestore client from another project.
+- **Platform enforcement:**
+  - Android: `CloudAuth.app`, `CloudAuth.auth` and `FirestoreManager.getDb`. A paired device with no stored region is refused rather than defaulted to CA.
+  - macOS: `FirebaseManager` init (startup precondition).
+  - Functions: a project or Functions location outside the descriptor rejects wakes and skips cleanups.
+- **Source guards:**
+  - no project ID outside the authority files on Android or Mac;
+  - no implicit default-app `Auth`/`Firestore` client;
+  - the default app is used only as the FCM issuer.
+- **Pre-selection defaults:**
+  - A Mac with no stored region generates CA pairing codes. The region it advertises is the one it uses.
+  - Android stores the region from the pairing QR.
+  - Countries other than Canada and India select US.
+
+## 2. Function inventory (Gen 2, Node 24)
+
+| Function | Trigger | Runtime identity (`serviceAccount`) | Purpose |
+|---|---|---|---|
+| `notifyPeerWake` | Firestore `wakeRequests/{requestId}` created, `retry: true` | `crossiva-notify@<project>` | Payload-free wake; idempotent, throttled, freshness-bounded |
+| `cleanupClipboardItems` | Scheduler, every 60 min | `crossiva-clipboard-cleanup@<project>` | Legacy drain-only collection, 2 h retention |
+| `cleanupNotifications` | Scheduler, every 30 min | `crossiva-notification-cleanup@<project>` | OTP relay exception, 30 min retention |
+| `cleanupFCMTokens` | Scheduler, every 24 h | `crossiva-token-cleanup@<project>` | Registrations not refreshed in 30 days (transactional re-check) |
+| `cleanupWakeState` | Scheduler, every 60 min | `crossiva-wake-cleanup@<project>` | `wakeRequests` > 10 min; `wakeDeliveries`/`wakeThrottle` > 24 h |
+
+- **Removed:** `notifyPairedDevice` (the old `clipboardItems` create trigger). It can no longer fire, because clients cannot create `clipboardItems`.
+- **Functions region:** the `CROSSIVA_FUNCTIONS_REGION` param has no default. Each project's ignored `functions/.env.<project>` must add it (`northamerica-northeast2` for CA, `us-central1` for US and IN). Without it a deployment fails instead of landing in the wrong region. At runtime, a mismatch with the descriptor fails closed.
+- **Existing params** (unchanged, private, in the same ignored env files): `ANDROID_PUSH_SENDER_ID` and `ANDROID_PUSH_APP_ID`, the Canada values.
+
+## 3. Least-privilege IAM per project (`<p>` ∈ `crossiva-dev-ca`, `crossiva-dev-us`, `crossiva-dev-in`)
+
+**Never proposed:** Owner, Editor, Firebase Admin, service-account keys, `allUsers`/`allAuthenticatedUsers`, project-wide invoker, or Token Creator.
+
+| Principal | Role | Exact scope | Why |
+|---|---|---|---|
+| `crossiva-notify@<p>` (runtime of `notifyPeerWake`) | `roles/datastore.user`, or proposed custom `crossivaWakeRuntime` = `datastore.databases.getMetadata`, `datastore.entities.get`, `datastore.entities.create`, `datastore.entities.update`, `datastore.entities.delete` | `projects/<p>` (`(default)` database) | Read `pairings`/`fcmTokens`; transactional create/update of `wakeDeliveries`/`wakeThrottle`; delete `wakeRequests` and invalid `fcmTokens`. No `list` is needed. |
+| `crossiva-notify@<p>` | proposed custom `crossivaFcmSender` = `cloudmessaging.messages.create` (fallback: `roles/firebasecloudmessaging.admin`) | `projects/crossiva-dev-ca` **only** | Send the content-free `peer_wake` through the single Canada issuer. US and IN runtimes need this cross-project grant. |
+| `crossiva-eventarc@<p>` (trigger identity) | `roles/eventarc.eventReceiver` | `projects/<p>` | Receive Firestore events. |
+| `crossiva-eventarc@<p>` | `roles/run.servicesInvoker` | the exact Cloud Run service of `notifyPeerWake` (from `serviceConfig.service`) | Deliver events to that service only. |
+| `crossiva-clipboard-cleanup@<p>`, `crossiva-notification-cleanup@<p>`, `crossiva-token-cleanup@<p>`, `crossiva-wake-cleanup@<p>` | `roles/datastore.user`, or proposed custom `crossivaCleanupRuntime` = `datastore.databases.getMetadata`, `datastore.entities.list`, `datastore.entities.get`, `datastore.entities.delete` | `projects/<p>` | Age-ordered query plus batched or transactional deletes. No create/update. |
+| `crossiva-scheduler@<p>` | `roles/run.servicesInvoker` | each of the four exact cleanup services | OIDC caller for the scheduled jobs only. |
+| `crossiva-build@<p>` | `roles/logging.logWriter` (project), `roles/artifactregistry.writer` (repository `crossiva-functions` in the function's region), `roles/storage.objectViewer` (exact source bucket) | as stated | Build only. |
+| Human deployer (existing account) | `roles/cloudfunctions.developer` (project) + `roles/iam.serviceAccountUser` on **each** of the six runtime/trigger/build accounts above (resource-level, not project) | as stated | Deploy and act as the named identities only. Verify existing grants first; propose nothing new if already sufficient. |
+| Google-managed agents (Functions, Run, Eventarc, Pub/Sub, Build, Artifact Registry, Scheduler) | their managed `*.serviceAgent` roles | project | Platform control plane, provisioned by enabling the APIs. Verify; do not hand-assign to other principals. |
+
+**IAM notes:**
+- **Logging:** runtime `stdout` is captured by Cloud Run, so runtimes need no `logging.logWriter`.
+- **Firestore scope:** IAM cannot scope Firestore by collection, so the custom roles narrow verbs, not documents. Collection boundaries are enforced in code and reviewed by the tests above.
+- **Before relying on a custom role:** verify each one with Policy Troubleshooter.
+
+**Proposed commands (NOT executed; example for `crossiva-dev-us`; repeat per project):**
+```sh
+gcloud iam service-accounts create crossiva-notify --project=crossiva-dev-us --display-name="Crossiva peer wake runtime"
+gcloud iam service-accounts create crossiva-wake-cleanup --project=crossiva-dev-us --display-name="Crossiva wake-state cleanup runtime"
+gcloud iam roles create crossivaWakeRuntime --project=crossiva-dev-us \
+  --permissions=datastore.databases.getMetadata,datastore.entities.get,datastore.entities.create,datastore.entities.update,datastore.entities.delete
+gcloud iam roles create crossivaCleanupRuntime --project=crossiva-dev-us \
+  --permissions=datastore.databases.getMetadata,datastore.entities.list,datastore.entities.get,datastore.entities.delete
+gcloud projects add-iam-policy-binding crossiva-dev-us --condition=None \
+  --member=serviceAccount:crossiva-notify@crossiva-dev-us.iam.gserviceaccount.com --role=projects/crossiva-dev-us/roles/crossivaWakeRuntime
+gcloud iam roles create crossivaFcmSender --project=crossiva-dev-ca --permissions=cloudmessaging.messages.create   # once, in CA
+gcloud projects add-iam-policy-binding crossiva-dev-ca --condition=None \
+  --member=serviceAccount:crossiva-notify@crossiva-dev-us.iam.gserviceaccount.com --role=projects/crossiva-dev-ca/roles/crossivaFcmSender
+```
+
+## 4. Deployment order (per project: CA, then US, then IN; stop on any mismatch)
+
+0. **Preconditions.**
+   - Approvals for §3 are in place.
+   - The India automatic-Editor guardrail (below) is resolved.
+   - `CROSSIVA_FUNCTIONS_REGION` is added to each ignored env file.
+   - Re-verify the live state listed at the top.
+1. **Indexes:** `firebase deploy --only firestore:indexes --project <p> --config firebase/firebase.json`.
+   - Cleanup and wake queries use single-field indexes only.
+   - The existing `clipboardItems(pairingId, timestamp desc)` composite still serves legacy listeners while they drain.
+2. **Functions, before rules,** so every wake request a client can create is processed or swept.
+   - Deploy `cleanup*` and `notifyPeerWake` with gcloud and explicit runtime, trigger and build accounts (see the CLI limitation below).
+   - Then grant `run.servicesInvoker` on the exact services.
+   - Verify:
+     - `serviceConfig.serviceAccountEmail`
+     - `eventTrigger.serviceAccountEmail`
+     - region equals the descriptor
+     - no public invoker
+3. **Scheduler jobs:** create the four OIDC jobs (`crossiva-scheduler@<p>`, audience = the function URL) with the cadences above, `retryCount 0`.
+4. **Rules:** `firebase deploy --only firestore:rules --project <p> --config firebase/firebase.json`. This is the switch that lets clients write. It introduces both reviewed behaviour changes:
+   - **`clipboardItems` creates denied.** Only pre-9eb4fa6 builds ever created them, and the live deny-all rules already block them today. No regression.
+   - **OTP relay ciphertext capped at 44–60 base64 characters** (a 16-byte code at most), on top of the pre-existing ciphertext-only requirement. The current Android relay produces 44–60 characters for every code its extractor can return. No current client is affected.
+5. **Client release.**
+   - Ship Android and Mac builds that write the v1 wake schema at the same time as, or after, step 4.
+   - Builds from 9eb4fa6/383428b wrote the old 4-field wake document, which the new rules reject (fail-closed: the wake fails as `wake_failed` and the transfer reports `peer_unreachable`). Those builds were never released.
+6. **Verify live:** paired devices in each region; unauthorized and cross-pairing attempts; duplicate and stale wakes; token-invalid cleanup; each scheduled job's `CLEANUP` log line.
+
+**Rollback (no data migration is involved):**
+- **Rules:** re-publish the previous ruleset from the console's rules history, or deny-all (the current live state). Clients fail closed.
+- **Functions:**
+  - `gcloud functions delete <name> --region=<descriptor region> --project=<p>`.
+  - Cleanup deletes only expired documents, and a wake sends only `peer_wake`, so deleting either is safe.
+  - Pause scheduler jobs with `gcloud scheduler jobs pause`.
+- **IAM:** remove the exact bindings added in §3 (`remove-iam-policy-binding` with the same member/role/scope). Never fall back to broader roles.
+- **Clients:** older builds keep working peer-to-peer. Cloud wake simply fails closed.
+
+## 5. Firebase CLI limitation (still applies)
+
+The 2026-10-03 analysis below stands. The Firebase CLI's first-deploy bootstrap requests project-wide Pub/Sub Token Creator and default-Compute `run.invoker`/`eventReceiver`, and it cannot set a separate trigger identity. Use:
+- `gcloud functions deploy --gen2` with `--service-account`, `--trigger-service-account` (`notifyPeerWake`) and `--build-service-account`;
+- explicit Scheduler jobs.
+
+The `serviceAccount` options in `functions/index.js` match these identities, so a later Firebase CLI deploy would not silently fall back to the default Compute account.
+
+## 6. Data minimisation summary
+
+| Collection | Holds | Written by | Retention |
+|---|---|---|---|
+| `wakeRequests` | control metadata only (requestId nonce, pairingId, sourceUid, targetUid, region, reason, version, server timestamp) | members (rules) | deleted on processing; swept after 10 min |
+| `wakeDeliveries` | outcome + timestamp | Function only | 24 h |
+| `wakeThrottle` (ID = SHA-256 of pairing+sender) | lastMs, requestId, timestamp | Function only | 24 h |
+| `notifications` | encrypted OTP (temporary exception) | members (rules) | 30 min |
+| `clipboardItems` | legacy ciphertext | no one (creates denied) | 2 h, drain-only |
+| `fcmTokens` | the owner's FCM token + routing metadata | owner only; never client-readable | 30 days without refresh |
+
+---
+
 # Approved Editor cleanup update — 2026-10-03
 
 Exactly four approved unconditioned Editor memberships removed (two CA, two US). Before/after IAM comparison verified no additions and no other removals. Restricted snapshots: .firebase/functions-readiness/*-editor-removal-{before,after}.json.

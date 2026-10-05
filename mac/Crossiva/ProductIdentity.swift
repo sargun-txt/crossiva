@@ -4,8 +4,5 @@ import Foundation
 enum ProductIdentity {
     static let company = "SinghEverything"
     static let product = "Crossiva"
-    static let canadaProjectID = "crossiva-dev-ca"
-    static let indiaProjectID = "crossiva-dev-in"
-    static let usProjectID = "crossiva-dev-us"
     static let updateAPIURL = ""
 }

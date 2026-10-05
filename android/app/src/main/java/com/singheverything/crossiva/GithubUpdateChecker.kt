@@ -47,7 +47,7 @@ object GithubUpdateChecker {
                 val currentVersion = try {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to get local version for cache check", e)
+                    Log.e(TAG, "Failed to get local version for cache check: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                     "0.0.0"
                 }
 
@@ -116,7 +116,7 @@ object GithubUpdateChecker {
                     val currentVersion = try {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
                     } catch (e: Exception) {
-                        Log.e(TAG, "Failed to get local version for fresh check", e)
+                        Log.e(TAG, "Failed to get local version for fresh check: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                         "0.0.0"
                     }
 
@@ -130,7 +130,7 @@ object GithubUpdateChecker {
                 Log.e(TAG, "GitHub API returned ${connection.responseCode}")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error fetching GitHub release", e)
+            Log.e(TAG, "Error fetching GitHub release: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         } finally {
             connection?.disconnect()
         }
@@ -167,7 +167,7 @@ object GithubUpdateChecker {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error comparing versions", e)
+            Log.e(TAG, "Error comparing versions: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
         return false // If equal or error, it's not newer
     }

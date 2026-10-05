@@ -512,10 +512,16 @@ func runDataPlaneInvariantChecks() {
     check(matches(#"streamToAndroid\("#).sorted() == ["CrossivaServer.swift", "CrossivaTransfers.swift"],
           "only the coordinator link streams payloads")
     let wake = sources.first { $0.0 == "CrossivaTransfers.swift" }!.1
-    let block = wake.components(separatedBy: #"collection("wakeRequests").addDocument(data: ["#)[1].components(separatedBy: "])")[0]
-    let keys = Set(try! NSRegularExpression(pattern: #""([A-Za-z]+)":"#).matches(in: block, range: NSRange(block.startIndex..., in: block))
-        .map { String(block[Range($0.range(at: 1), in: block)!]) })
-    check(keys == ["pairingId", "sourceUid", "reason", "timestamp"], "wake requests carry control fields only")
+    let wakeWriter = wake.components(separatedBy: "final class MacCloudWake")[1].components(separatedBy: "\n}\n")[0]
+    check(wakeWriter.contains("WakeRequestPolicy.fields(") && wakeWriter.contains(#"fields["timestamp"] = FieldValue.serverTimestamp()"#)
+          && wakeWriter.contains(#"collection("wakeRequests").document(requestID).setData(fields)"#),
+          "the only wake writer uses WakeRequestPolicy plus a server timestamp")
+    let pairing: [String: Any] = ["pairingId": "P", "status": "active", "members": ["A", "M"]]
+    let keys = Set(WakeRequestPolicy.fields(requestID: String(repeating: "a", count: 32), pairingID: "P", sourceUid: "A",
+                                            pairing: pairing, region: "US")?.keys.map { $0 } ?? [])
+    check(keys.union(["timestamp"]) == WakeRequestPolicy.fields &&
+          WakeRequestPolicy.fields == ["requestId", "pairingId", "sourceUid", "targetUid", "region", "reason", "version", "timestamp"],
+          "wake requests carry control fields only")
 
     // Firestore writes: control plane only. The Mac never writes clipboard/file payloads or OTP relay documents.
     let writeRegex = try! NSRegularExpression(pattern: #"collection\("(\w+)"\)(?:\.document\([^)]*\))?\s*\.(addDocument|setData|updateData)\("#)

@@ -52,7 +52,7 @@ class CrossivaApp : Application() {
                 return
             }
         } catch (e: Exception) {
-            Log.e("Crossiva", "Failed to read sync mode on startup (likely Keystore crash)", e)
+            Log.e("Crossiva", "Failed to read sync mode on startup (likely Keystore crash): ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             // If mode storage is unavailable, fail closed rather than initialize cloud services.
             return
         }
@@ -61,6 +61,8 @@ class CrossivaApp : Application() {
             // FirebaseInitProvider is removed from the merged manifest. Manual initialization
             // keeps the default project's options unchanged; US is still a named regional app.
             CloudAuth.app(this)
+            // Crashlytics installed its handler with the default app; fatal reports are sanitized too.
+            com.singheverything.crossiva.domain.CrashReports.installFatalSanitizer()
 
             // Acquire a Firebase Auth token silently so Firestore security rules are met
             // from the very first database operation attempted anywhere in the app.

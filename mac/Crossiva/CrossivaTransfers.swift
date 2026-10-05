@@ -175,23 +175,32 @@ nonisolated final class MacPeerLink: PeerLinkPort, @unchecked Sendable {
     }
 }
 
-/// Payload-free wake: a `wakeRequests` control document (pairing, author UID, reason, server
-/// timestamp). The Function sends the other member a content-free `peer_wake`.
+/// Payload-free wake: a `wakeRequests/{requestId}` control document built only by
+/// `WakeRequestPolicy` (pairing, caller, the other member of the active pairing read from the
+/// authoritative pairing document, logical region, one-time nonce, version, server timestamp).
+/// The Function sends that member a content-free `peer_wake`.
 nonisolated final class MacCloudWake: WakePort, @unchecked Sendable {
     func requestWake(_ request: WakeRequest) async -> Bool {
         guard UserDefaults.standard.string(forKey: "sync_mode") != "local" else { return false }
         return await withCheckedContinuation { continuation in
             Task { @MainActor in
+                let firebase = FirebaseManager.shared
                 guard let pairingID = PairingManager.shared.pairingId,
-                      let uid = await FirebaseManager.shared.authenticatedUid() else {
+                      let uid = await firebase.authenticatedUid() else {
                     continuation.resume(returning: false); return
                 }
-                FirebaseManager.shared.collection("wakeRequests").addDocument(data: [
-                    "pairingId": pairingID, "sourceUid": uid, "reason": request.reason.rawValue,
-                    "timestamp": FieldValue.serverTimestamp()
-                ]) { error in
-                    if let error { CrossivaLog.cloudError("wake_request", error) }
-                    continuation.resume(returning: error == nil)
+                firebase.collection("pairings").document(pairingID).getDocument { snapshot, error in
+                    if let error { CrossivaLog.cloudError("wake_pairing_read", error) }
+                    let requestID = WakeRequestPolicy.newRequestID()
+                    guard var fields = WakeRequestPolicy.fields(requestID: requestID, pairingID: pairingID, sourceUid: uid,
+                                                                pairing: snapshot?.data(), region: firebase.configuredRegion) else {
+                        continuation.resume(returning: false); return
+                    }
+                    fields["timestamp"] = FieldValue.serverTimestamp()
+                    firebase.collection("wakeRequests").document(requestID).setData(fields) { error in
+                        if let error { CrossivaLog.cloudError("wake_request", error) }
+                        continuation.resume(returning: error == nil)
+                    }
                 }
             }
         }

@@ -158,7 +158,9 @@ nonisolated enum CrossivaErrorCopy {
 }
 
 /// A Firebase project/region that does not match the pairing's region. Carries no identifiers.
-nonisolated enum CloudRegionError: String, Error, CaseIterable { case projectMismatch, unknownRegion, regionChanged }
+nonisolated enum CloudRegionError: String, Error, CaseIterable {
+    case projectMismatch, unknownRegion, regionChanged, wrongApp, issuerMismatch, missingConfig, clientMismatch
+}
 
 /// Maps low-level errors into `CrossivaError`. Tables mirror `crossiva-errors-v1.json` `mappings`.
 nonisolated enum CrossivaErrors {

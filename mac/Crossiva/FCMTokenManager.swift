@@ -34,7 +34,7 @@ class FCMTokenManager {
 
         // Get projectId from active Firebase configuration
         guard let projectId = FirebaseApp.app()?.options.projectID,
-              projectId == "crossiva-dev-ca",
+              FirebaseRegion.verifyIssuer(projectId) == nil,
               let authProjectId = FirebaseManager.shared.app.options.projectID else { return }
 
         let tokenData: [String: Any] = [
@@ -55,6 +55,7 @@ class FCMTokenManager {
                 .setData(tokenData, merge: true)
 
         } catch {
+            CrossivaLog.cloudError("fcm_token_write", error)
         }
     }
 

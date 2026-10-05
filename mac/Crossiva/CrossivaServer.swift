@@ -15,7 +15,6 @@ import CryptoKit
 import AppKit
 import Combine
 import UserNotifications
-import FirebaseCrashlytics
 
 class CrossivaServer: ObservableObject {
 
@@ -106,7 +105,7 @@ class CrossivaServer: ObservableObject {
             listener = tcpListener
         } catch {
             if UserDefaults.standard.string(forKey: "sync_mode") != "local" {
-                Crashlytics.crashlytics().record(error: error)
+                CrashReports.record(component: "tcp_listener", error)
             }
             lastError = CrossivaErrors.from(error)
             return

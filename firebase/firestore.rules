@@ -38,6 +38,14 @@ service cloud.firestore {
         && request.auth.uid in get(pairingPath(pairingId)).data.members;
     }
 
+    // A member of a complete, active two-member pairing. Unpairing deletes the pairing, so
+    // revoked members fail this check.
+    function isActiveMember(pairingId) {
+      return isMember(pairingId)
+        && get(pairingPath(pairingId)).data.status == 'active'
+        && get(pairingPath(pairingId)).data.members.size() == 2;
+    }
+
     function isShortString(v, max) {
       return v is string && v.size() > 0 && v.size() <= max;
     }
@@ -116,6 +124,9 @@ service cloud.firestore {
         // is at most 60 characters, so no clipboard text, image or file fits.
         && isShortString(request.resource.data.encryptedOTP, 60)
         && request.resource.data.encryptedOTP.size() >= 44
+        // Ciphertext shape only: standard base64 with padding, never free text.
+        && request.resource.data.encryptedOTP.size() % 4 == 0
+        && request.resource.data.encryptedOTP.matches('^[A-Za-z0-9+/]+={0,2}$')
         && request.resource.data.timestamp == request.time
         && (!('sourceDeviceId' in request.resource.data) || isShortString(request.resource.data.sourceDeviceId, 256))
         && (!('sourceDeviceName' in request.resource.data) || isShortString(request.resource.data.sourceDeviceName, 256));
@@ -125,15 +136,25 @@ service cloud.firestore {
     }
 
     // ── wakeRequests (payload-free control plane) ───────────────────────────
-    // A member asks the other device to wake for a peer-to-peer transfer. The document has no
-    // field able to carry clipboard/file/OTP content; the Function sends a content-free push
-    // and deletes it. Clients can never read, list, update or delete wake requests.
+    // A member asks the OTHER member of the same active pairing to wake for a peer-to-peer
+    // transfer. The document holds control metadata only (no field can carry clipboard, OTP,
+    // file, name, URI, IP or key material), its ID is a one-time 128-bit nonce so a replayed or
+    // duplicated request cannot overwrite one, and the timestamp is the server's. The Function
+    // re-validates everything, enforces the logical region and freshness, sends a content-free
+    // push and deletes it. Clients can never read, list, update or delete wake requests.
     match /wakeRequests/{requestId} {
-      allow create: if isMember(request.resource.data.pairingId)
-        && request.resource.data.keys().hasOnly(['pairingId', 'sourceUid', 'reason', 'timestamp'])
-        && request.resource.data.keys().hasAll(['pairingId', 'sourceUid', 'reason', 'timestamp'])
+      allow create: if isActiveMember(request.resource.data.pairingId)
+        && requestId.matches('^[0-9a-f]{32}$')
+        && request.resource.data.keys().hasOnly(['requestId', 'pairingId', 'sourceUid', 'targetUid', 'region', 'reason', 'version', 'timestamp'])
+        && request.resource.data.keys().hasAll(['requestId', 'pairingId', 'sourceUid', 'targetUid', 'region', 'reason', 'version', 'timestamp'])
+        && request.resource.data.requestId == requestId
         && request.resource.data.sourceUid == request.auth.uid
+        && isShortString(request.resource.data.targetUid, 128)
+        && request.resource.data.targetUid != request.auth.uid
+        && request.resource.data.targetUid in get(pairingPath(request.resource.data.pairingId)).data.members
+        && request.resource.data.region in ['CA', 'US', 'IN']
         && request.resource.data.reason == 'transfer'
+        && request.resource.data.version == 1
         && request.resource.data.timestamp == request.time;
       allow get, list, update, delete: if false;
     }
@@ -161,11 +182,14 @@ service cloud.firestore {
     // UID that is a member of the pairing the triggering item belongs to.
     match /fcmTokens/{uid} {
       allow get, list: if false;
-      allow create, update: if signedIn() && request.auth.uid == uid && isValidFcmToken();
+      allow create, update: if signedIn() && request.auth.uid == uid && isValidFcmToken()
+        // A token may only be bound to a pairing its owner belongs to.
+        && (!('pairingId' in request.resource.data) || isMember(request.resource.data.pairingId));
       allow delete: if signedIn() && request.auth.uid == uid;
     }
 
-    // Everything else (including the unused legacy fileTransfers collection) is denied.
+    // Everything else is denied, including the unused legacy fileTransfers collection and the
+    // Function-only wakeDeliveries/wakeThrottle idempotency state.
     match /{document=**} {
       allow read, write: if false;
     }

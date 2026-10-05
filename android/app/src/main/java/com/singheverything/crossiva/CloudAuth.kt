@@ -19,32 +19,43 @@ import kotlinx.coroutines.tasks.await
  */
 object CloudAuth {
 
-    /** Default Canada app owns push/Crashlytics; secondary US app retains US Auth/Firestore. */
+    /**
+     * The region's Firebase app. The default Canada app owns push/Crashlytics; the secondary US
+     * and IN apps own their regions' Auth/Firestore. Every selection is verified against
+     * [CrossivaRegions]; anything unknown or mismatched throws [CloudRegionException] (fail closed,
+     * never a silent default-app fallback).
+     */
     @Synchronized
     fun app(context: Context): FirebaseApp {
         check(DeviceManager.getSyncMode(context) == "hybrid") { "Cloud sync disabled" }
+        // A paired device always persisted its pairing's region; a missing one is never guessed.
+        if (DeviceManager.getPairingId(context) != null && !DeviceManager.isRegionSet(context))
+            throw CloudRegionException(CloudRegionException.Condition.MISSING_CONFIG)
         val region = DeviceManager.getTargetRegion(context)
-        val expected = FcmTokenPolicy.authProject(region)
+        val descriptor = CrossivaRegions.byId(region)
             ?: throw CloudRegionException(CloudRegionException.Condition.UNKNOWN_REGION)
         val defaultApp = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
             ?: FirebaseApp.initializeApp(context.applicationContext)
-            ?: throw IllegalStateException("Default Firebase configuration unavailable")
-        if (defaultApp.options.projectId != FcmTokenPolicy.CANADA_PROJECT)
-            throw CloudRegionException(CloudRegionException.Condition.PROJECT_MISMATCH)
-        val selected = if (region == "CA") defaultApp else {
-            val name = RegionConfig.appName(region)
-            FirebaseApp.getApps(context).firstOrNull { it.name == name }
+            ?: throw CloudRegionException(CloudRegionException.Condition.MISSING_CONFIG)
+        val selected = if (descriptor.isDefaultApp) defaultApp else {
+            FirebaseApp.getApps(context).firstOrNull { it.name == descriptor.androidAppName }
                 ?: run {
                     val options = RegionConfig.getOptionsForRegion(context, region)
-                        ?: throw IllegalStateException("Regional Firebase configuration unavailable")
-                    FirebaseApp.initializeApp(context.applicationContext, options, name)
+                        ?: throw CloudRegionException(CloudRegionException.Condition.MISSING_CONFIG)
+                    FirebaseApp.initializeApp(context.applicationContext, options, descriptor.androidAppName)
                 }
         }
-        if (selected.options.projectId != expected) throw CloudRegionException(CloudRegionException.Condition.PROJECT_MISMATCH)
+        CrossivaRegions.verifyApps(region, defaultApp.options.projectId, selected.name, selected.options.projectId)
+            ?.let { throw CloudRegionException(it) }
         return selected
     }
 
-    private fun auth(context: Context): FirebaseAuth = FirebaseAuth.getInstance(app(context))
+    private fun auth(context: Context): FirebaseAuth {
+        val auth = FirebaseAuth.getInstance(app(context))
+        CrossivaRegions.verifyClient(DeviceManager.getTargetRegion(context), auth.app.options.projectId)
+            ?.let { throw CloudRegionException(it) }
+        return auth
+    }
 
     /** The signed-in UID, or null. Never triggers network activity. */
     fun currentUid(context: Context): String? = try {

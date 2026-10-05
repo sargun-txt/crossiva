@@ -32,9 +32,13 @@ object FirestoreManager {
      * Canada uses the default app; US and India use named secondary apps.
      * Unknown or mismatched configurations fail closed through CloudAuth.
      */
-    internal fun getDb(context: Context): FirebaseFirestore =
+    internal fun getDb(context: Context): FirebaseFirestore {
         // Same region app as CloudAuth, so requests carry that app's signed-in identity.
-        FirebaseFirestore.getInstance(CloudAuth.app(context))
+        val db = FirebaseFirestore.getInstance(CloudAuth.app(context))
+        CrossivaRegions.verifyClient(DeviceManager.getTargetRegion(context), db.app.options.projectId)
+            ?.let { throw com.singheverything.crossiva.domain.CloudRegionException(it) }
+        return db
+    }
 
     /** A legacy (pre-membership) or foreign pairing: rules deny it, so ask the user to re-pair once. */
     @Volatile private var repairNoticeShown = false
@@ -101,7 +105,7 @@ object FirestoreManager {
             val decrypted = cipher.doFinal(cipherTextWithTag)
             String(decrypted, Charsets.UTF_8)
         } catch (e: Exception) {
-            android.util.Log.e("FirestoreManager", "Failed to decrypt QR payload", e)
+            android.util.Log.e("FirestoreManager", "Failed to decrypt QR payload: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             null
         }
     }
@@ -305,7 +309,7 @@ object FirestoreManager {
                     }
                     .addOnFailureListener { exception ->
                         logCloudFailure("pairing_create", exception)
-                        Log.e("FirestoreManager", "Failed to create pairing", exception)
+                        Log.e("FirestoreManager", "Failed to create pairing: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(exception)}")
                         onFailure(exception)
                     }
             }
@@ -368,7 +372,7 @@ object FirestoreManager {
             .addSnapshotListener { snapshots, error ->
                 if (error != null) {
                     logCloudFailure("clipboard_listen", error)
-                    Log.e("FirestoreManager", "Listen failed", error)
+                    Log.e("FirestoreManager", "Listen failed: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(error)}")
                     handleListenError(context, error)
                     return@addSnapshotListener
                 }
@@ -385,7 +389,7 @@ object FirestoreManager {
                                 onClipboardUpdate(decryptedContent)
                             }
                         } catch (e: Exception) {
-                            Log.e("FirestoreManager", "Failed to decrypt incoming clipboard", e)
+                            Log.e("FirestoreManager", "Failed to decrypt incoming clipboard: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                             // U2: inform the user instead of silently swallowing the error
                             DeviceManager.notifySecurityError(context, "Decryption failed — clipboard not synced")
                         }
@@ -426,7 +430,7 @@ object FirestoreManager {
                                 onClipboardUpdate(decryptedContent)
                             }
                         } catch (e: Exception) {
-                            Log.e("FirestoreManager", "Failed to decrypt incoming clipboard", e)
+                            Log.e("FirestoreManager", "Failed to decrypt incoming clipboard: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                         }
                     }
                 }
@@ -456,7 +460,7 @@ object FirestoreManager {
             .addSnapshotListener { snapshots, error ->
                 if (error != null) {
                     logCloudFailure("file_listen", error)
-                    Log.e("FirestoreManager", "File Listen failed", error)
+                    Log.e("FirestoreManager", "File Listen failed: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(error)}")
                     return@addSnapshotListener
                 }
                 snapshots?.documents?.firstOrNull()?.let { document ->
@@ -467,7 +471,7 @@ object FirestoreManager {
                             val fileBytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                             onFileReceived(fileName, fileBytes)
                         } catch (e: Exception) {
-                            Log.e("FirestoreManager", "Failed to decode incoming file", e)
+                            Log.e("FirestoreManager", "Failed to decode incoming file: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                         }
                     }
                 }
@@ -513,7 +517,7 @@ object FirestoreManager {
                 onSuccess()
             }
             .addOnFailureListener { exception ->
-                Log.e("FirestoreManager", "Failed to clear pairing", exception)
+                Log.e("FirestoreManager", "Failed to clear pairing: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(exception)}")
                 // A legacy pairing or changed UID cannot delete the old membership document.
                 // Always allow the user's explicit reset to clear local state and scan again.
                 DeviceManager.clearPairing(context)
@@ -567,12 +571,12 @@ object FirestoreManager {
                 batch.commit()
                     .addOnSuccessListener { onSuccess() }
                     .addOnFailureListener { e ->
-                        Log.e("FirestoreManager", "Failed to commit batch delete", e)
+                        Log.e("FirestoreManager", "Failed to commit batch delete: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                         onFailure(e)
                     }
             }
             .addOnFailureListener { e ->
-                Log.e("FirestoreManager", "Failed to fetch clipboard items for deletion", e)
+                Log.e("FirestoreManager", "Failed to fetch clipboard items for deletion: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                 onFailure(e)
             }
     }

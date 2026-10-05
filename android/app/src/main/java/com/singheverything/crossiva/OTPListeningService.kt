@@ -183,7 +183,7 @@ class OTPListeningService : BroadcastReceiver() {
             }
 
         } catch (e: Exception) {
-            Log.e(TAG, "Error processing SMS", e)
+            Log.e(TAG, "Error processing SMS: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -198,7 +198,7 @@ class OTPListeningService : BroadcastReceiver() {
         return try {
             Telephony.Sms.Intents.getMessagesFromIntent(intent).toList()
         } catch (e: Exception) {
-            Log.e(TAG, "Error extracting SMS messages", e)
+            Log.e(TAG, "Error extracting SMS messages: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             emptyList()
         }
     }

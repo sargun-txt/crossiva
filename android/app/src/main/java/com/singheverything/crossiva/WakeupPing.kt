@@ -117,7 +117,7 @@ object AndroidBle {
         }
         val endpoint = MacEndpointPolicy.fromAuthenticatedResult(result) ?: return null
         val (ip, port) = endpoint
-        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-device-info receivedIp=$ip receivedPort=$port")
+        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-device-info ipPresent=${ip.isNotEmpty()}")
         return ip to port
     }
 }
@@ -306,7 +306,7 @@ object WakeupPingSender {
                         gatt.close()
                         return
                     }
-                    if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-read readStatus=$status ip=$resolvedMacIp port=$resolvedMacPort")
+                    if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-read readStatus=$status ipPresent=${resolvedMacIp.isNotEmpty()}")
                     ipReadDone = true
 
                     // Step 2: Now write the wakeup ping in the same connection
@@ -347,7 +347,7 @@ object WakeupPingSender {
                         gatt.close()
                         return
                     }
-                    if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-read readStatus=$status ip=$resolvedMacIp port=$resolvedMacPort")
+                    if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=authenticated-BLE-read readStatus=$status ipPresent=${resolvedMacIp.isNotEmpty()}")
                     ipReadDone = true
 
                     val service = gatt.getService(SERVICE_UUID)

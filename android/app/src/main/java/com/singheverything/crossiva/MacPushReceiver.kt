@@ -60,7 +60,7 @@ object MacPushReceiver {
         try {
             connect(context, macAddress)
         } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException: Missing BLUETOOTH_CONNECT permission", e)
+            Log.e(TAG, "SecurityException: Missing BLUETOOTH_CONNECT permission: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -88,7 +88,7 @@ object MacPushReceiver {
         val device = try {
             adapter.getRemoteDevice(address)
         } catch (e: Exception) {
-            Log.e(TAG, "Invalid address: $address", e)
+            Log.e(TAG, "Invalid paired BLE address: ${e.javaClass.simpleName}")
             return
         }
 
@@ -381,7 +381,7 @@ object MacPushReceiver {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, nonce))
             cipher.doFinal(ciphertext)
         } catch (e: Exception) {
-            Log.e(TAG, "Decryption error", e)
+            Log.e(TAG, "Decryption error: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             null
         }
     }

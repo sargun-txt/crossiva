@@ -2,10 +2,11 @@ package com.singheverything.crossiva
 
 /** Android uses one default-app FCM issuer, independently of regional Auth/Firestore. */
 object FcmTokenPolicy {
-    const val CANADA_PROJECT = "crossiva-dev-ca"
-    const val INDIA_PROJECT = "crossiva-dev-in"
-    const val US_PROJECT = "crossiva-dev-us"
-    const val ANDROID_PUSH_PROJECT = CANADA_PROJECT
+    // Project IDs come only from CrossivaRegions (protocol/regions-v1.json).
+    const val CANADA_PROJECT = CrossivaRegions.FCM_ISSUER_PROJECT
+    val INDIA_PROJECT = CrossivaRegions.IN.projectId
+    val US_PROJECT = CrossivaRegions.US.projectId
+    const val ANDROID_PUSH_PROJECT = CrossivaRegions.FCM_ISSUER_PROJECT
 
     data class Binding(
         val region: String,
@@ -20,12 +21,8 @@ object FcmTokenPolicy {
     fun requiresLocalRestart(currentMode: String, newMode: String, cloudInitialized: Boolean): Boolean =
         currentMode == "hybrid" && newMode == "local" && cloudInitialized
 
-    fun authProject(region: String): String? = when (region) {
-        "CA" -> CANADA_PROJECT
-        "IN" -> INDIA_PROJECT
-        "US" -> US_PROJECT
-        else -> null // Unknown regions never silently select another project.
-    }
+    /** Unknown regions never silently select another project. */
+    fun authProject(region: String): String? = CrossivaRegions.byId(region)?.projectId
 
     /** Retained same-project check; decoupling is permitted only by [binding]. */
     fun canRegister(selectedProject: String?, messagingProject: String?): Boolean =

@@ -1,38 +1,49 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {resolveWakeupTarget, isUsableToken} = require("../routing");
+const {resolveWakeTarget, isActivePairing, isUsableToken} =
+  require("../routing");
 
 const pairing = (overrides = {}) => ({
-  pairingId: "P", version: 2, members: ["A", "M"], ...overrides,
+  pairingId: "P", version: 2, members: ["A", "M"], status: "active",
+  ...overrides,
 });
-const item = (overrides = {}) => ({pairingId: "P", sourceUid: "A", ...overrides});
-
-test("routes to the other member of a complete v2 pairing", () => {
-  assert.equal(resolveWakeupTarget(item(), pairing(), "P"), "M");
-  assert.equal(resolveWakeupTarget(item({sourceUid: "M"}), pairing(), "P"), "A");
+const request = (overrides = {}) => ({
+  pairingId: "P", sourceUid: "A", targetUid: "M", ...overrides,
 });
 
-test("ignores items whose author is not a member", () => {
-  assert.equal(resolveWakeupTarget(item({sourceUid: "S"}), pairing(), "P"), null);
-  assert.equal(resolveWakeupTarget(item({sourceUid: undefined}), pairing(), "P"), null);
+test("wakes only the named other member of an active v2 pairing", () => {
+  assert.equal(resolveWakeTarget(request(), pairing(), "P"), "M");
+  assert.equal(resolveWakeTarget(
+      request({sourceUid: "M", targetUid: "A"}), pairing(), "P"), "A");
 });
 
-test("ignores pending, legacy, and malformed pairings", () => {
-  assert.equal(resolveWakeupTarget(item(), pairing({members: ["A"]}), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({version: undefined}), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({members: undefined}), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({members: ["A", "A"]}), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({members: ["A", "M", "S"]}), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({members: ["A", 7]}), "P"), null);
+test("a caller cannot wake an arbitrary user or itself", () => {
+  assert.equal(resolveWakeTarget(request({targetUid: "S"}), pairing(), "P"),
+      null);
+  assert.equal(resolveWakeTarget(request({targetUid: "A"}), pairing(), "P"),
+      null);
+  assert.equal(resolveWakeTarget(request({sourceUid: "S"}), pairing(), "P"),
+      null);
+});
+
+test("pending, revoked, legacy and malformed pairings never route", () => {
+  for (const p of [pairing({status: "pending"}), pairing({status: undefined}),
+    pairing({members: ["A"]}), pairing({version: undefined}),
+    pairing({members: undefined}), pairing({members: ["A", "A"]}),
+    pairing({members: ["A", "M", "S"]}), pairing({members: ["A", 7]}), null]) {
+    assert.equal(resolveWakeTarget(request(), p, "P"), null);
+  }
+  assert.equal(isActivePairing(pairing(), "P"), true);
   // Legacy shape: device IDs are never used for routing.
-  assert.equal(resolveWakeupTarget(
-      {pairingId: "P", sourceDeviceId: "dev-A"},
+  assert.equal(resolveWakeTarget({pairingId: "P", sourceDeviceId: "dev-A"},
       {macDeviceId: "dev-M", androidDeviceId: "dev-A"}, "P"), null);
 });
 
-test("ignores pairingId mismatches", () => {
-  assert.equal(resolveWakeupTarget(item({pairingId: "Q"}), pairing(), "P"), null);
-  assert.equal(resolveWakeupTarget(item(), pairing({pairingId: "Q"}), "P"), null);
+test("pairingId mismatches never route", () => {
+  assert.equal(resolveWakeTarget(request({pairingId: "Q"}), pairing(), "P"),
+      null);
+  assert.equal(resolveWakeTarget(request(), pairing({pairingId: "Q"}), "P"),
+      null);
 });
 
 test("validates tokens", () => {
@@ -43,7 +54,7 @@ test("validates tokens", () => {
   assert.equal(isUsableToken("x".repeat(5000)), false);
 });
 
-const {resolveTokenRoute, wakeupMessage, TOKEN_MAX_AGE_MS} = require("../routing");
+const {resolveTokenRoute, TOKEN_MAX_AGE_MS} = require("../routing");
 const issuer = {senderId: "123456789012", applicationId: "1:123456789012:android:abcdef"};
 const now = 1700000000000;
 const registration = (overrides = {}) => ({
@@ -60,6 +71,10 @@ test("US Android uses the explicitly authorized default push endpoint", () => {
 test("India Android uses Canada's shared endpoint", () => {
   assert.deepEqual(resolveTokenRoute(registration({authProjectId: "crossiva-dev-in"}), "P", "crossiva-dev-in", issuer, now),
       {token: "token", projectId: "crossiva-dev-ca"});
+});
+test("Mac tokens bound to another pairing never route", () => {
+  assert.equal(resolveTokenRoute(registration({platform: "mac", pairingId: "Q"}),
+      "P", "crossiva-dev-us", {}, now), null);
 });
 test("Mac uses Canada issuer with regional Auth", () => {
   assert.deepEqual(resolveTokenRoute(registration({platform: "mac", projectId: "crossiva-dev-ca"}),
@@ -87,46 +102,48 @@ test("expired, future and unversioned Android registrations fail closed", () => 
   }
   assert.equal(resolveTokenRoute({token: "old"}, "P", "crossiva-dev-us", issuer, now), null);
 });
-test("push payload carries only a wake-up signal", () => {
-  const message = wakeupMessage("token");
-  assert.deepEqual(message.data, {type: "wake_up"});
-  assert.equal(message.notification, undefined);
-  assert.deepEqual(Object.keys(message).sort(), ["android", "apns", "data", "token"]);
-});
 
 test("all regional Auth backends route Android through Canada", () => {
   for (const authProjectId of ["crossiva-dev-ca", "crossiva-dev-us", "crossiva-dev-in"]) {
     assert.deepEqual(resolveTokenRoute(registration({authProjectId}), "P", authProjectId, issuer, now),
-      {token: "token", projectId: "crossiva-dev-ca"});
+        {token: "token", projectId: "crossiva-dev-ca"});
   }
 });
 
 const {isValidWakeRequest, peerWakeMessage} = require("../routing");
+const ID = "0123456789abcdef0123456789abcdef";
 const wake = (overrides = {}) => ({
-  pairingId: "P", sourceUid: "A", reason: "transfer", timestamp: {},
+  requestId: ID, pairingId: "P", sourceUid: "A", targetUid: "M",
+  region: "US", reason: "transfer", version: 1, timestamp: now,
   ...overrides,
 });
 
 test("wake requests are content-free control documents", () => {
-  assert.equal(isValidWakeRequest(wake()), true);
-  const contentFields =
-      ["content", "text", "otp", "encryptedOTP", "payload", "fileName", "size"];
+  assert.equal(isValidWakeRequest(wake(), ID), true);
+  const contentFields = ["content", "text", "otp", "encryptedOTP", "payload",
+    "fileName", "uri", "ip", "size", "key", "image"];
   for (const field of contentFields) {
-    assert.equal(isValidWakeRequest(wake({[field]: "x"})), false, field);
+    assert.equal(isValidWakeRequest(wake({[field]: "x"}), ID), false, field);
   }
-  assert.equal(isValidWakeRequest(wake({reason: "clipboard"})), false);
-  assert.equal(isValidWakeRequest(wake({pairingId: ""})), false);
-  assert.equal(isValidWakeRequest(wake({sourceUid: 7})), false);
-  assert.equal(isValidWakeRequest(wake({pairingId: "x".repeat(129)})), false);
-  assert.equal(isValidWakeRequest(null), false);
-  const {timestamp, ...missing} = wake();
-  assert.equal(isValidWakeRequest(missing), false);
 });
 
-test("wake requests route only between members of a complete v2 pairing", () => {
-  assert.equal(resolveWakeupTarget(wake(), pairing(), "P"), "M");
-  assert.equal(resolveWakeupTarget(wake({sourceUid: "S"}), pairing(), "P"), null);
-  assert.equal(resolveWakeupTarget(wake(), pairing({members: ["A"]}), "P"), null);
+test("wake requests reject malformed control metadata", () => {
+  const bad = [
+    {reason: "clipboard"}, {pairingId: ""}, {sourceUid: 7}, {targetUid: ""},
+    {targetUid: "A"}, {pairingId: "x".repeat(129)}, {region: "EU1"},
+    {region: ""}, {version: 2}, {version: "1"}, {timestamp: "now"},
+    {timestamp: NaN}, {requestId: "ABC"}, {requestId: ID.toUpperCase()},
+  ];
+  for (const overrides of bad) {
+    assert.equal(isValidWakeRequest(wake(overrides), ID), false,
+        JSON.stringify(overrides));
+  }
+  assert.equal(isValidWakeRequest(wake(), "f".repeat(32)), false, "doc ID");
+  assert.equal(isValidWakeRequest(null, ID), false);
+  assert.equal(isValidWakeRequest([], ID), false);
+  const {timestamp, ...missing} = wake();
+  assert.equal(timestamp, now);
+  assert.equal(isValidWakeRequest(missing, ID), false);
 });
 
 test("peer wake push carries no content, pairing or identity", () => {

@@ -438,7 +438,11 @@
     "region": {
       "projectMismatch": "region_mismatch",
       "unknownRegion": "region_mismatch",
-      "regionChanged": "region_mismatch"
+      "regionChanged": "region_mismatch",
+      "wrongApp": "region_mismatch",
+      "issuerMismatch": "region_mismatch",
+      "missingConfig": "region_mismatch",
+      "clientMismatch": "region_mismatch"
     }
   },
   "userCopy": {

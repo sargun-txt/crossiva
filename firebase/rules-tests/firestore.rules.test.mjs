@@ -254,6 +254,10 @@ describe("notifications", () => {
     await assertFails(setDoc(doc(db(A), "notifications", "n3"), otp({ encryptedOTP: "A".repeat(4096) })), "clipboard-sized");
     await assertFails(setDoc(doc(db(A), "notifications", "n4"), otp({ type: "CLIPBOARD" })));
     await assertFails(setDoc(doc(db(A), "notifications", "n5"), otp({ content: OTP_CIPHERTEXT })), "extra payload field");
+    // Ciphertext shape only: free text of a valid length is not base64 ciphertext.
+    await assertFails(setDoc(doc(db(A), "notifications", "n6"), otp({ encryptedOTP: "Your code is 482913 — expires in 10 min, ok" })), "plaintext-shaped");
+    await assertFails(setDoc(doc(db(A), "notifications", "n7"), otp({ encryptedOTP: "A".repeat(45) })), "not a base64 length");
+    await assertFails(setDoc(doc(db(A), "notifications", "n8"), otp({ encryptedOTP: "-_" + "A".repeat(46) })), "url-safe alphabet");
     await assertFails(getDocs(query(collection(db(S), "notifications"),
       where("pairingId", "==", P), where("type", "==", "OTP_NOTIFICATION"))));
   });
@@ -322,14 +326,18 @@ describe("Canada shared FCM issuer", () => {
     await assertFails(setDoc(doc(db(A), "fcmTokens", A), token({projectId: "crossiva-dev-in"})));
   });
   it("Mac tokens also require a Canada issuer and known regional identity", async () => {
+    await seed(async f => setDoc(doc(f, "pairings", P), activePairing(P, [A, M])));
     await assertSucceeds(setDoc(doc(db(M), "fcmTokens", M), token({platform: "mac"})));
     await assertFails(setDoc(doc(db(M), "fcmTokens", M), token({platform: "mac", projectId: "crossiva-dev-us"})));
     await assertFails(setDoc(doc(db(M), "fcmTokens", M), token({platform: "mac", authProjectId: "foreign"})));
   });
 });
 
-const wake = (overrides = {}) => ({
-  pairingId: P, sourceUid: A, reason: "transfer", timestamp: serverTimestamp(), ...overrides,
+const W1 = "0123456789abcdef0123456789abcdef";
+const W2 = "fedcba9876543210fedcba9876543210";
+const wake = (id = W1, overrides = {}) => ({
+  requestId: id, pairingId: P, sourceUid: A, targetUid: M, region: "US",
+  reason: "transfer", version: 1, timestamp: serverTimestamp(), ...overrides,
 });
 
 describe("wakeRequests (payload-free control plane)", () => {
@@ -340,35 +348,114 @@ describe("wakeRequests (payload-free control plane)", () => {
     });
   });
 
-  it("lets either pairing member request a wake as themselves", async () => {
-    await assertSucceeds(setDoc(doc(db(A), "wakeRequests", "w1"), wake()));
-    await assertSucceeds(setDoc(doc(db(M), "wakeRequests", "w2"), wake({ sourceUid: M })));
-  });
-
-  it("rejects strangers, impersonation and other pairings", async () => {
-    await assertFails(setDoc(doc(db(S), "wakeRequests", "w1"), wake({ sourceUid: S })));
-    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ sourceUid: M })));
-    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ pairingId: P2 })));
-    await assertFails(setDoc(doc(db(null), "wakeRequests", "w1"), wake()));
-  });
-
-  it("can never carry content or extra metadata", async () => {
-    for (const field of ["content", "text", "otp", "encryptedOTP", "payload", "fileName", "size", "deviceName"]) {
-      await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ [field]: "x" })), field);
+  it("lets either member of an active pairing wake the other member", async () => {
+    await assertSucceeds(setDoc(doc(db(A), "wakeRequests", W1), wake()));
+    await assertSucceeds(setDoc(doc(db(M), "wakeRequests", W2),
+      wake(W2, { sourceUid: M, targetUid: A, region: "CA" })));
+    for (const [i, region] of ["CA", "US", "IN"].entries()) {
+      const id = String(i + 1).repeat(32);
+      await assertSucceeds(setDoc(doc(db(A), "wakeRequests", id), wake(id, { region })));
     }
-    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ reason: "clipboard" })));
-    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ timestamp: new Date(0) })));
-    const { reason, ...missing } = wake();
-    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), missing));
+  });
+
+  it("rejects arbitrary targets, self-wakes, strangers, impersonation and other pairings", async () => {
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { targetUid: S })), "arbitrary user");
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { targetUid: "otherMac" })), "other pairing's device");
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { targetUid: A })), "self");
+    await assertFails(setDoc(doc(db(S), "wakeRequests", W1), wake(W1, { sourceUid: S })));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { sourceUid: M, targetUid: A })), "impersonation");
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { pairingId: P2 })), "wrong pairing");
+    await assertFails(setDoc(doc(db(S), "wakeRequests", W1), wake(W1, { pairingId: P2, sourceUid: S, targetUid: M })), "cross-pairing target");
+    await assertFails(setDoc(doc(db(null), "wakeRequests", W1), wake()));
+  });
+
+  it("rejects revoked (unpaired) and pending pairings", async () => {
+    await seed(async (f) => deleteDoc(doc(f, "pairings", P)));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake()), "unpaired");
+    await seed(async (f) => setDoc(doc(f, "pairings", P), { ...activePairing(P, [A, M]), status: "pending" }));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake()), "pending");
+    await seed(async (f) => setDoc(doc(f, "pairings", P), activePairing(P, [A])));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake()), "single-member");
+  });
+
+  it("can never carry content or payload-shaped fields", async () => {
+    for (const field of ["content", "text", "otp", "encryptedOTP", "payload", "fileName", "uri", "ip", "size",
+      "deviceName", "key", "image", "data"]) {
+      await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, { [field]: "x" })), field);
+    }
+  });
+
+  it("rejects malformed control metadata and non-server timestamps", async () => {
+    const bad = [{ reason: "clipboard" }, { region: "EU" }, { region: "us" }, { version: 2 }, { version: "1" },
+      { timestamp: new Date(0) }, { timestamp: new Date() }, { targetUid: "" }, { targetUid: "x".repeat(129) },
+      { requestId: W2 }];
+    for (const overrides of bad) {
+      await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake(W1, overrides)), JSON.stringify(overrides));
+    }
+    for (const field of ["requestId", "targetUid", "region", "reason", "version", "timestamp"]) {
+      const missing = wake(); delete missing[field];
+      await assertFails(setDoc(doc(db(A), "wakeRequests", W1), missing), `missing ${field}`);
+    }
+  });
+
+  it("requires a one-time 128-bit nonce ID; a duplicate cannot overwrite", async () => {
+    for (const id of ["w1", "ABCDEF0123456789ABCDEF0123456789", "0123", W1 + "0"]) {
+      await assertFails(setDoc(doc(db(A), "wakeRequests", id), wake(id)), id);
+    }
+    await assertSucceeds(setDoc(doc(db(A), "wakeRequests", W1), wake()));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake()), "replayed request ID");
+    await assertFails(setDoc(doc(db(M), "wakeRequests", W1), wake(W1, { sourceUid: M, targetUid: A })));
   });
 
   it("is never readable, updatable or deletable by clients", async () => {
-    await seed(async (f) => setDoc(doc(f, "wakeRequests", "w1"), { ...wake(), timestamp: new Date() }));
+    await seed(async (f) => setDoc(doc(f, "wakeRequests", W1), { ...wake(), timestamp: new Date() }));
     for (const uid of [A, M, S]) {
-      await assertFails(getDoc(doc(db(uid), "wakeRequests", "w1")));
+      await assertFails(getDoc(doc(db(uid), "wakeRequests", W1)));
       await assertFails(getDocs(query(collection(db(uid), "wakeRequests"), where("pairingId", "==", P))));
-      await assertFails(updateDoc(doc(db(uid), "wakeRequests", "w1"), { reason: "transfer" }));
-      await assertFails(deleteDoc(doc(db(uid), "wakeRequests", "w1")));
+      await assertFails(updateDoc(doc(db(uid), "wakeRequests", W1), { reason: "transfer" }));
+      await assertFails(deleteDoc(doc(db(uid), "wakeRequests", W1)));
     }
+  });
+
+  it("keeps Function-only delivery and throttle state private", async () => {
+    await seed(async (f) => {
+      await setDoc(doc(f, "wakeDeliveries", W1), { outcome: "sent", timestamp: new Date() });
+      await setDoc(doc(f, "wakeThrottle", "t"), { lastMs: 1, requestId: W1, timestamp: new Date() });
+    });
+    for (const uid of [A, M, S]) {
+      for (const name of ["wakeDeliveries", "wakeThrottle"]) {
+        await assertFails(getDocs(collection(db(uid), name)));
+        await assertFails(setDoc(doc(db(uid), name, "x"), { outcome: "sent" }));
+      }
+      await assertFails(deleteDoc(doc(db(uid), "wakeDeliveries", W1)));
+    }
+  });
+});
+
+describe("cross-pairing isolation and revocation", () => {
+  beforeEach(async () => seed(async (f) => {
+    await setDoc(doc(f, "pairings", P), activePairing(P, [A, M]));
+    await setDoc(doc(f, "pairings", P2), activePairing(P2, [S, "otherM"]));
+    await setDoc(doc(f, "clipboardItems", "c1"), { ...clip(), timestamp: new Date() });
+    await setDoc(doc(f, "notifications", "n1"), { ...otp(), timestamp: new Date() });
+  }));
+
+  it("a member of another pairing can touch nothing in this one", async () => {
+    await assertFails(getDoc(doc(db(S), "clipboardItems", "c1")));
+    await assertFails(deleteDoc(doc(db(S), "clipboardItems", "c1")));
+    await assertFails(getDoc(doc(db(S), "notifications", "n1")));
+    await assertFails(deleteDoc(doc(db(S), "notifications", "n1")));
+    await assertFails(getDoc(doc(db(S), "pairings", P)));
+  });
+
+  it("an unpaired (revoked) member loses every pairing-scoped permission", async () => {
+    await assertSucceeds(getDoc(doc(db(A), "notifications", "n1")));
+    await assertSucceeds(deleteDoc(doc(db(M), "pairings", P)), "either member may unpair");
+    await assertFails(getDoc(doc(db(A), "notifications", "n1")));
+    await assertFails(getDoc(doc(db(A), "clipboardItems", "c1")));
+    await assertFails(deleteDoc(doc(db(A), "clipboardItems", "c1")));
+    await assertFails(setDoc(doc(db(A), "notifications", "n2"), otp()));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", W1), wake()));
+    await assertFails(setDoc(doc(db(A), "fcmTokens", A), token()), "token bound to a revoked pairing");
   });
 });

@@ -10,6 +10,7 @@ import Foundation
 import FirebaseCore
 import FirebaseFirestore
 import FirebaseAuth
+import FirebaseCrashlytics
 
 // MARK: - FirebaseManager
 
@@ -21,7 +22,7 @@ class FirebaseManager {
     static func startOnMainThread() {
         startup.start(configureDefault: {
             if FirebaseApp.app() == nil { FirebaseApp.configure() }
-            precondition(FirebaseApp.app()?.options.projectID == "crossiva-dev-ca", "Default Firebase project must be Canada")
+            precondition(FirebaseRegion.verifyIssuer(FirebaseApp.app()?.options.projectID) == nil, "Default Firebase project must be Canada")
         }, configureRegional: {
             let region = UserDefaults.standard.string(forKey: "server_region") ?? "CA"
             guard let expected = FirebaseRegion.projectID(for: region) else {
@@ -35,9 +36,11 @@ class FirebaseManager {
             precondition(FirebaseApp.app(name: name)?.options.projectID == expected, "Regional Firebase project mismatch")
         }, prepareClients: {
             _ = FirebaseManager.shared
+            // Crashlytics receives only sanitized reports (CrashReports), never raw errors.
+            CrashReports.sink = { Crashlytics.crashlytics().record(error: $0) }
         })
         #if DEBUG
-        NSLog("CrossivaFirebase startupReady=%@ mainThread=%@ defaultProject=crossiva-dev-ca", String(startup.isReady), String(Thread.isMainThread))
+        NSLog("CrossivaFirebase startupReady=%@ mainThread=%@", String(startup.isReady), String(Thread.isMainThread))
         #endif
     }
 
@@ -53,25 +56,22 @@ class FirebaseManager {
         precondition(Thread.isMainThread, "FirebaseManager must be prepared at application startup")
         let region = UserDefaults.standard.string(forKey: "server_region") ?? "CA"
         configuredRegion = region
-        guard let defaultApp = FirebaseApp.app(),
-              defaultApp.options.projectID == "crossiva-dev-ca",
-              let expected = FirebaseRegion.projectID(for: region) else {
+        guard let defaultApp = FirebaseApp.app(), let descriptor = FirebaseRegion.descriptor(for: region) else {
             preconditionFailure("Default or regional Firebase project mismatch")
         }
-        if region == "CA" {
-            app = defaultApp
-        } else {
-            guard let name = FirebaseRegion.appName(for: region),
-                  FirebaseApp.app(name: name) != nil else {
-                preconditionFailure("Regional Firebase configuration unavailable")
-            }
-            guard let regionalApp = FirebaseApp.app(name: name), regionalApp.options.projectID == expected else {
-                preconditionFailure("Regional Firebase initialization failed")
-            }
-            app = regionalApp
+        let selected = descriptor.isDefaultApp ? defaultApp : FirebaseApp.app(name: descriptor.macAppName)
+        // Every selection is verified against the region descriptor; no default-app fallback.
+        if let failure = FirebaseRegion.verifyApps(region: region, defaultAppProject: defaultApp.options.projectID,
+                                                   selectedAppName: selected?.name, selectedAppProject: selected?.options.projectID) {
+            preconditionFailure("Regional Firebase routing failed: \(failure.rawValue)")
         }
+        app = selected!
         auth = Auth.auth(app: app)
         db = Firestore.firestore(app: app)
+        precondition(FirebaseRegion.verifyClient(region: region, clientProjectID: auth.app?.options.projectID) == nil,
+                     "Auth client region mismatch")
+        precondition(FirebaseRegion.verifyClient(region: region, clientProjectID: db.app.options.projectID) == nil,
+                     "Firestore client region mismatch")
 
         let settings = FirestoreSettings()
         settings.cacheSettings = MemoryCacheSettings()

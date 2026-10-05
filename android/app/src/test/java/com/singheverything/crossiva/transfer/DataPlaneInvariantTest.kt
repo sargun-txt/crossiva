@@ -86,10 +86,16 @@ class DataPlaneInvariantTest {
     }
 
     @Test fun wakeRequestsCarryOnlyControlFields() {
+        // The only wake writer builds its document from WakeRequestPolicy plus a server timestamp.
         val writer = source("CrossivaTransfers.kt")
-        val block = Regex("""collection\("wakeRequests"\)\.add\(hashMapOf\(([\s\S]*?)\)\)""").find(writer)!!.groupValues[1]
-        val keys = Regex(""""([A-Za-z]+)" to""").findAll(block).map { it.groupValues[1] }.toSet()
-        assertTrue("wake request fields: $keys", keys == setOf("pairingId", "sourceUid", "reason", "timestamp"))
+        val block = writer.substringAfter("private class AndroidCloudWake").substringBefore("\n}\n")
+        assertTrue(block.contains("WakeRequestPolicy.fields("))
+        assertTrue(block.contains(""".set(fields + ("timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()))"""))
+        assertEquals(setOf("requestId", "pairingId", "sourceUid", "targetUid", "region", "reason", "version", "timestamp"),
+            WakeRequestPolicy.FIELDS)
+        val fields = WakeRequestPolicy.fields("0123456789abcdef0123456789abcdef", "P", "A",
+            mapOf("pairingId" to "P", "status" to "active", "members" to listOf("A", "M")), "US")!!
+        assertEquals(WakeRequestPolicy.FIELDS - "timestamp", fields.keys)
     }
 
     @Test fun otpRelayIsRestrictedToOtpSources() {

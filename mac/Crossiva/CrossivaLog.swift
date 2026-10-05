@@ -23,6 +23,7 @@ nonisolated enum CrossivaEvent: String, CaseIterable {
     case wakeReceived = "WAKE_RECEIVED"
     case cloudError = "CLOUD_ERROR"
     case clientActive = "CLIENT_ACTIVE"
+    case crashReported = "CRASH_REPORTED"
 }
 
 /// A value that is safe to log by construction.
@@ -77,5 +78,39 @@ nonisolated enum CrossivaLog {
     private static func isValidKey(_ key: String) -> Bool {
         guard (1...24).contains(key.count), let first = key.first, first.isASCII, first.isLowercase else { return false }
         return key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+}
+
+/// The only way Crossiva reports to Crashlytics. A report is an `NSError` in a fixed domain whose
+/// code is the stable index of the mapped `CrossivaError` and whose userInfo holds only a fixed
+/// component token, the domain code and the error's type name. The original error, its
+/// localized description and its underlying errors are never sent, because they can embed
+/// clipboard text, OTPs, file names, paths, IPs, pairing IDs, UIDs, document paths, FCM tokens or
+/// key material. No custom keys or user IDs are ever set.
+nonisolated enum CrashReports {
+    static let domain = "com.singheverything.crossiva.report"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var sinkStorage: (NSError) -> Void = { _ in }
+
+    /// Installed at launch by the app (Crashlytics `record(error:)`); a no-op until then.
+    static var sink: (NSError) -> Void {
+        get { lock.lock(); defer { lock.unlock() }; return sinkStorage }
+        set { lock.lock(); sinkStorage = newValue; lock.unlock() }
+    }
+
+    static func sanitize(component: String, _ error: Error) -> NSError {
+        let code = CrossivaErrors.from(error)
+        return NSError(domain: domain, code: CrossivaError.allCases.firstIndex(of: code) ?? -1, userInfo: [
+            "component": SafeValue.reason(component).description,
+            "code": code.code,
+            "type": SafeValue.reason(CrossivaErrors.detail(error)).description,
+        ])
+    }
+
+    static func record(component: String, _ error: Error) {
+        let report = sanitize(component: component, error)
+        CrossivaLog.emit(.crashReported, ("component", .reason(component)),
+                         ("code", .of(CrossivaErrors.from(error))), ("type", .reason(CrossivaErrors.detail(error))))
+        sink(report)
     }
 }

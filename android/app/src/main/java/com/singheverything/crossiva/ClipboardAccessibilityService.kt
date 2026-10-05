@@ -156,7 +156,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
             ClipboardGhostActivity.cleanupOldStagedImages(this)
             startFirestoreListener()
         } catch (e: Exception) {
-            Log.e(TAG, "Error in onServiceConnected", e)
+            Log.e(TAG, "Error in onServiceConnected: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -273,7 +273,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
                 else -> Unit
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error in onAccessibilityEvent", e)
+            Log.e(TAG, "Error in onAccessibilityEvent: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -383,7 +383,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
         try {
             ClipboardGhostActivity.readFromClipboard(this)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch ghost activity", e)
+            Log.e(TAG, "Failed to launch ghost activity: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -423,7 +423,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
                 handler.postDelayed(clearIgnoreRunnable, IGNORE_LOCAL_CHANGE_MS)
 
             } catch (e: Exception) {
-                Log.e(TAG, "Error in Firestore listener", e)
+                Log.e(TAG, "Error in Firestore listener: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                 ignoreNextChange = false
             }
         }

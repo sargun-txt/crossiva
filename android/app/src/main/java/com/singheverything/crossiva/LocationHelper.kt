@@ -78,7 +78,7 @@ object LocationHelper {
                     null
                 }
             } catch (e: Exception) {
-                Log.e("LocationHelper", "Error detecting location", e)
+                Log.e("LocationHelper", "Error detecting location: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                 null
             } finally {
                 connection?.disconnect()

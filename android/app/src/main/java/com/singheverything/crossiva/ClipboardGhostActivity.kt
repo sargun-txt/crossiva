@@ -123,7 +123,7 @@ class ClipboardGhostActivity : Activity() {
                 }
                 context.startActivity(intent)
             }.onFailure { error ->
-                Log.e(TAG, "Unable to launch ghost activity for clipboard write", error)
+                Log.e(TAG, "Unable to launch ghost activity for clipboard write: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(error)}")
             }
         }
 
@@ -148,7 +148,7 @@ class ClipboardGhostActivity : Activity() {
                 }
                 context.startActivity(intent)
             }.onFailure { error ->
-                Log.e(TAG, "Unable to launch ghost activity for clipboard read", error)
+                Log.e(TAG, "Unable to launch ghost activity for clipboard read: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(error)}")
             }
         }
 
@@ -164,7 +164,7 @@ class ClipboardGhostActivity : Activity() {
                 }
                 context.startActivity(intent)
             }.onFailure { error ->
-                Log.e(TAG, "Unable to launch ghost activity for image write", error)
+                Log.e(TAG, "Unable to launch ghost activity for image write: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(error)}")
             }
         }
 
@@ -332,14 +332,14 @@ class ClipboardGhostActivity : Activity() {
                         Log.w(TAG, "Image temp file was empty — skipping")
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to read image from clipboard URI", e)
+                    Log.e(TAG, "Failed to read image from clipboard URI: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                 }
             } else if (text.isNotBlank()) {
                 ClipboardAccessibilityService.onClipboardRead(this, text)
             }
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to read clipboard", e)
+            Log.e(TAG, "Failed to read clipboard: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         } finally {
             finishSafely()
         }
@@ -360,7 +360,7 @@ class ClipboardGhostActivity : Activity() {
             com.singheverything.crossiva.db.HistoryRepository.getInstance(this).addReceived(text, "Text")
             clipboard.setPrimaryClip(ClipData.newPlainText("Copied Text", text))
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to set clipboard", e)
+            Log.e(TAG, "Failed to set clipboard: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 
@@ -388,7 +388,7 @@ class ClipboardGhostActivity : Activity() {
             com.singheverything.crossiva.db.HistoryRepository.getInstance(this).addReceived("[Image]", "Image")
             clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "Copied Image", uri))
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to write image to clipboard", e)
+            Log.e(TAG, "Failed to write image to clipboard: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
         // File will be cleaned up lazily; we cannot delete it immediately because
         // the system clipboard holds a reference to the URI until it is cleared.

@@ -347,7 +347,7 @@ object LocalSyncManager {
 
     private suspend fun verifyLocalRoute(context: Context) {
         setState(SyncState.CheckingWifi, "onboarding: checking local prerequisites")
-        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=persisted-pairing ip=${DeviceManager.getMacLocalIp(context)} port=${DeviceManager.getMacLocalPort(context)}")
+        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=persisted-pairing ipPresent=${DeviceManager.getMacLocalIp(context) != null}")
 
         if (!DeviceManager.isPaired(context)) {
             setState(SyncState.Failed("Pairing data missing — scan the QR again"), "onboarding aborted: missing pairing")
@@ -542,7 +542,7 @@ object LocalSyncManager {
         val now = System.currentTimeMillis()
         cachedMacIp?.let { ip ->
             if (!forceRefresh && now - cachedMacIpTime < IP_CACHE_TTL_MS) {
-                if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=memory-cache ip=$ip port=${DeviceManager.getMacLocalPort(context)} ageMs=${now - cachedMacIpTime}")
+                if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=memory-cache ipPresent=true ageMs=${now - cachedMacIpTime}")
                 return ip
             }
         }
@@ -590,7 +590,7 @@ object LocalSyncManager {
             // Record the SSID so future calls can detect a network switch.
             DeviceManager.saveMacCacheNetwork(context, getCurrentSsid(context))
         }
-        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=BLE-resolution ip=$resolvedIp port=${DeviceManager.getMacLocalPort(context)}")
+        if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=BLE-resolution ipPresent=${resolvedIp != null}")
         return resolvedIp
     }
 

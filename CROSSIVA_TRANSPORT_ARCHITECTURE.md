@@ -143,16 +143,37 @@ No wire format, HKDF context, HMAC, replay or setup rule changed.
 
 ```
 coordinator ─ WakeRequest(peerRef digest, reason) ─► platform WakePort
-  → Firestore wakeRequests/{id}: {pairingId, sourceUid == auth.uid, reason: "transfer", timestamp == request.time}
-  → Function notifyPeerWake: isValidWakeRequest + resolveWakeupTarget (complete v2 pairing,
-    author is a member) → sendToPairingMember → FCM {type: "peer_wake"} → delete request
+  → read pairings/{pairingId} (authoritative membership) → WakeRequestPolicy.fields
+  → Firestore wakeRequests/{requestId}: {requestId (128-bit nonce = doc ID), pairingId,
+       sourceUid == auth.uid, targetUid (the other member), region, reason: "transfer",
+       version: 1, timestamp == request.time}
+  → Function notifyPeerWake (retry: true):
+       region == this project's descriptor region · fresh (≤ 60 s old, ≤ 10 s ahead)
+       · caller and target are the two members of the same ACTIVE pairing
+       · delivery claim per requestId (duplicate → no-op) · per-sender throttle (3 s)
+       · resolveTokenRoute (Canada issuer, correctly scoped, ≤ 30 days old)
+       → FCM {type: "peer_wake"} → delete request
   → receiver: Android restarts BLE control (MacPushForegroundService) + refreshNegotiation;
               Mac ensures the TCP v2 listener and BLE receiver are running. Nothing is fetched.
 ```
 
-- **Rules:** clients can only create a wake request, and only as a pairing member writing as themselves, with exactly the four fields above. They can never read, list, update or delete one.
-- **Delivery:** `sendToPairingMember` is the routing/send code extracted from `notifyPairedDevice`, so both wake types share the same issuer validation.
-- **Not yet live:** this is source plus emulator- and unit-tested only. Wake delivery needs the Functions and rules deployed, which wasn't done.
+**Rules:**
+- Clients can only create a wake request. They must be a member of an active two-member pairing, writing as themselves, to the other member of that pairing.
+- The document has exactly the eight fields above, under a hex nonce ID that cannot be overwritten.
+- Clients can never read, list, update or delete one.
+- `wakeDeliveries` and `wakeThrottle` are Function-only.
+
+**FCM send failures:**
+
+| Failure | Handling |
+|---|---|
+| `token_invalid` | The token is removed, and only if it is still the one that failed |
+| `cloud_unavailable` | The claim is released and the event retried, until the request is stale |
+| anything else | Finishes without retry |
+
+**Logs:** `WAKE_DELIVERY id=<8> outcome=<…> code=<…>` only. Never tokens, UIDs or pairing IDs.
+
+**Not yet live:** source, unit tests (`functions/test/wake.test.js`) and emulator tests only. Deployment order and IAM are in `FUNCTIONS_DEPLOYMENT_READINESS.md`.
 
 ## 6. Retry, cancellation, recovery, errors
 

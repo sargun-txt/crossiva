@@ -17,6 +17,11 @@ module.exports = {
   },
   overrides: [
     {
+      // Table-driven tests keep one case per line.
+      files: ["test/**/*.test.js"],
+      rules: {"max-len": "off"},
+    },
+    {
       files: ["**/*.spec.*"],
       env: {
         mocha: true,

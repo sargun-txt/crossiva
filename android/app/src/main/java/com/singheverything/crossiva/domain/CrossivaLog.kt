@@ -22,7 +22,8 @@ enum class CrossivaEvent {
     TRANSFER_DUPLICATE_SUPPRESSED,
     WAKE_REQUESTED,
     WAKE_RECEIVED,
-    CLOUD_ERROR
+    CLOUD_ERROR,
+    CRASH_REPORTED
 }
 
 /** Enums that render with their stable wire name instead of the Kotlin constant name. */

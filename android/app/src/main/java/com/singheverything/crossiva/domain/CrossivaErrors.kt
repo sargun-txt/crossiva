@@ -26,7 +26,9 @@ import javax.crypto.AEADBadTagException
 
 /** A Firebase project/region that does not match the pairing's region. Carries no identifiers. */
 class CloudRegionException(val condition: Condition) : IllegalStateException(condition.name) {
-    enum class Condition { PROJECT_MISMATCH, UNKNOWN_REGION, REGION_CHANGED }
+    enum class Condition {
+        PROJECT_MISMATCH, UNKNOWN_REGION, REGION_CHANGED, WRONG_APP, ISSUER_MISMATCH, MISSING_CONFIG, CLIENT_MISMATCH
+    }
 }
 
 /**

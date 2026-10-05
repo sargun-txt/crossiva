@@ -164,7 +164,7 @@ object AppUpdateInstaller {
             }
             context.startActivity(intent)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to launch package installer", e)
+            Log.e(TAG, "Failed to launch package installer: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 }

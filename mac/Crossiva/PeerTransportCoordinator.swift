@@ -374,3 +374,39 @@ nonisolated final class PeerTransportCoordinator: @unchecked Sendable {
         throw CrossivaError.peerUnreachable
     }
 }
+
+/// Builds the payload-free `wakeRequests/{requestId}` control document (firestore.rules and the
+/// `notifyPeerWake` Function enforce the same shape): pairing, caller, the other member of the
+/// same active pairing, logical region, one-time nonce and protocol version. The writer adds the
+/// server timestamp. No parameter exists through which content, names, URIs, IPs or keys can enter.
+nonisolated enum WakeRequestPolicy {
+    static let version = 1
+    static let reason = "transfer"
+    static let fields: Set<String> = ["requestId", "pairingId", "sourceUid", "targetUid", "region", "reason", "version", "timestamp"]
+
+    /// A fresh 128-bit request nonce (32 lowercase hex characters); also the document ID.
+    static func newRequestID() -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        for i in bytes.indices { bytes[i] = UInt8.random(in: 0...255) }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The other member of an active two-member pairing containing `sourceUid`, else nil (no wake).
+    static func target(pairing: [String: Any]?, pairingID: String, sourceUid: String) -> String? {
+        guard let pairing, pairing["pairingId"] as? String == pairingID, pairing["status"] as? String == "active",
+              let members = pairing["members"] as? [String], members.count == 2, Set(members).count == 2,
+              members.contains(sourceUid) else { return nil }
+        return members.first { $0 != sourceUid }
+    }
+
+    /// Document fields without the server timestamp, or nil if anything is invalid (no wake).
+    static func fields(requestID: String, pairingID: String, sourceUid: String, pairing: [String: Any]?,
+                       region: String) -> [String: Any]? {
+        guard requestID.count == 32, requestID.allSatisfy({ "0123456789abcdef".contains($0) }),
+              ["CA", "US", "IN"].contains(region),
+              (1...128).contains(pairingID.count), (1...128).contains(sourceUid.count),
+              let target = target(pairing: pairing, pairingID: pairingID, sourceUid: sourceUid) else { return nil }
+        return ["requestId": requestID, "pairingId": pairingID, "sourceUid": sourceUid, "targetUid": target,
+                "region": region, "reason": reason, "version": version]
+    }
+}

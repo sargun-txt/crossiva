@@ -90,7 +90,7 @@ Each fixture section is a table from a low-level condition to a domain code. Bot
 | `firebaseAuth` (+ `firebaseAuthMacCodes`) | Firebase Auth | `FirebaseAuthException.errorCode`, `FirebaseNetworkException`, `FirebaseTooManyRequestsException` | `FIRAuthErrorDomain` codes |
 | `fcmClient` | FCM token APIs | `IOException("SERVICE_NOT_AVAILABLE")` and similar | — |
 | `fcmServer` | Admin SDK `messaging/*` send errors | — | — (Functions `classifyMessagingError`) |
-| `region` | Firebase project/region checks | `CloudRegionException` (thrown by `CloudAuth`) | `CloudRegionError` |
+| `region` | Firebase project/region checks: project mismatch, unknown region, region changed, wrong app, issuer mismatch, missing config, client mismatch | `CloudRegionException` (thrown by `CloudAuth`/`FirestoreManager` via `CrossivaRegions`) | `CloudRegionError` (via `FirebaseRegion`) |
 
 **Coordinator-originated codes:**
 

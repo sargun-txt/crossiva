@@ -151,7 +151,7 @@ fun CameraQRScanner(
                                     imageAnalyzer
                                 )
                             } catch (e: Exception) {
-                                Log.e("CameraQRScanner", "Camera binding failed", e)
+                                Log.e("CameraQRScanner", "Camera binding failed: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
                             }
                         }, ContextCompat.getMainExecutor(ctx))
 
@@ -271,7 +271,7 @@ private fun processImageProxy(
                 }
             }
             .addOnFailureListener { e ->
-                Log.e("CameraQRScanner", "Barcode scanning failed", e)
+                Log.e("CameraQRScanner", "Barcode scanning failed: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
             }
             .addOnCompleteListener {
                 // Always release the frame buffer back to CameraX regardless of outcome,

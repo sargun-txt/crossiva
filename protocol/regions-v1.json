@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "Single source of truth for Crossiva logical cloud regions. A logical region selects the Firebase project used for Auth and Firestore. FCM is always issued by the Canada default app. Logical region is not data residency; see physicalResidency.",
+  "fcmIssuer": {"region": "CA", "projectId": "crossiva-dev-ca"},
+  "defaultApp": {"region": "CA", "projectId": "crossiva-dev-ca"},
+  "regions": {
+    "CA": {
+      "projectId": "crossiva-dev-ca",
+      "androidAppName": "[DEFAULT]",
+      "macAppName": "__FIRAPP_DEFAULT",
+      "isDefaultApp": true,
+      "authClient": "default app (crossiva-dev-ca)",
+      "firestoreClient": "default app (crossiva-dev-ca) (default) database",
+      "fcmIssuerProjectId": "crossiva-dev-ca",
+      "firestoreLocation": "northamerica-northeast2",
+      "functionsRegion": "northamerica-northeast2",
+      "physicalResidency": "Canada (Toronto, northamerica-northeast2)",
+      "productionReady": false
+    },
+    "US": {
+      "projectId": "crossiva-dev-us",
+      "androidAppName": "CrossivaUS",
+      "macAppName": "CrossivaUS",
+      "isDefaultApp": false,
+      "authClient": "named app CrossivaUS (crossiva-dev-us)",
+      "firestoreClient": "named app CrossivaUS (crossiva-dev-us) (default) database",
+      "fcmIssuerProjectId": "crossiva-dev-ca",
+      "firestoreLocation": "nam5",
+      "functionsRegion": "us-central1",
+      "physicalResidency": "United States (nam5 multi-region)",
+      "productionReady": false
+    },
+    "IN": {
+      "projectId": "crossiva-dev-in",
+      "androidAppName": "CrossivaIN",
+      "macAppName": "CrossivaIN",
+      "isDefaultApp": false,
+      "authClient": "named app CrossivaIN (crossiva-dev-in)",
+      "firestoreClient": "named app CrossivaIN (crossiva-dev-in) (default) database",
+      "fcmIssuerProjectId": "crossiva-dev-ca",
+      "firestoreLocation": "nam5",
+      "functionsRegion": "us-central1",
+      "physicalResidency": "United States (nam5 multi-region); NOT India-hosted",
+      "productionReady": false
+    }
+  },
+  "countryDefaults": {"canada": "CA", "ca": "CA", "india": "IN", "in": "IN"},
+  "otherCountriesRegion": "US",
+  "unknownRegion": "fail_closed"
+}

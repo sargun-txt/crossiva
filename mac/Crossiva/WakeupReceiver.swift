@@ -118,7 +118,7 @@ class WakeupReceiver: NSObject, ObservableObject, CBPeripheralManagerDelegate {
             fields[.ip] = BleControlProtocol.utf8(ip)
         }
         #if DEBUG
-        NSLog("CrossivaEndpoint source=BLE.device-info interface=en0 activeIPv4=%@ advertisedIp=%@ advertisedPort=%d listenerReady=%@", advertisedIp ?? "none", advertisedIp ?? "none", readyPort, String(CrossivaServer.shared.isListening))
+        NSLog("CrossivaEndpoint source=BLE.device-info interface=en0 ipPresent=%@ listenerReady=%@", String(advertisedIp != nil), String(CrossivaServer.shared.isListening))
         #endif
         let authKey = pairingRootKey().map { BleControlProtocol.authKey(rootKey: $0) }
         return (try? BleControlProtocol.encode(type: .deviceInfo, fields: fields,
@@ -255,7 +255,7 @@ class WakeupReceiver: NSObject, ObservableObject, CBPeripheralManagerDelegate {
         guard BLEDeviceIdentity.canAdvertise(serviceReady: hasAddedService,
             payloadLength: identityNameCharacteristic?.value?.count ?? 0) else { return }
         #if DEBUG
-        NSLog("CrossivaBLEIdentity resolvedName=%@ advertisedLocalName=%@ characteristic=%@ properties=%lu permissions=%lu nameBytes=%d valueBytes=%d dynamicRead=false", publishedDeviceName, publishedDeviceName, identityNameCharUUID.uuidString, identityNameCharacteristic?.properties.rawValue ?? 0, identityNameCharacteristic?.permissions.rawValue ?? 0, publishedDeviceName.utf8.count, identityNameCharacteristic?.value?.count ?? 0)
+        NSLog("CrossivaBLEIdentity event=identity-published characteristic=%@ properties=%lu permissions=%lu nameBytes=%d valueBytes=%d dynamicRead=false", identityNameCharUUID.uuidString, identityNameCharacteristic?.properties.rawValue ?? 0, identityNameCharacteristic?.permissions.rawValue ?? 0, publishedDeviceName.utf8.count, identityNameCharacteristic?.value?.count ?? 0)
         #endif
         peripheral.startAdvertising([
             CBAdvertisementDataServiceUUIDsKey: [serviceUUID],
@@ -299,7 +299,7 @@ class WakeupReceiver: NSObject, ObservableObject, CBPeripheralManagerDelegate {
 
         request.value = value.subdata(in: request.offset..<value.count)
         #if DEBUG
-        NSLog("CrossivaBLEIdentity readStatus=0 characteristic=%@ properties=%lu valueBytes=%d offset=%d resolvedName=%@", deviceNameCharUUID.uuidString, request.characteristic.properties.rawValue, request.value?.count ?? 0, request.offset, publishedDeviceName)
+        NSLog("CrossivaBLEIdentity readStatus=0 characteristic=%@ properties=%lu valueBytes=%d offset=%d", deviceNameCharUUID.uuidString, request.characteristic.properties.rawValue, request.value?.count ?? 0, request.offset)
         #endif
         peripheral.respond(to: request, withResult: .success)
     }

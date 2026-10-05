@@ -238,7 +238,7 @@ class EmailOTPListenerService : NotificationListenerService() {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error processing email notification", e)
+            Log.e(TAG, "Error processing email notification: ${com.singheverything.crossiva.domain.CrossivaErrors.detail(e)}")
         }
     }
 

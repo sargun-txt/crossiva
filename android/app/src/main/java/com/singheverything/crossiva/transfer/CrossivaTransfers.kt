@@ -20,11 +20,10 @@ import com.singheverything.crossiva.domain.SafeValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayInputStream
-import kotlin.coroutines.resume
 
 /**
  * Android wiring for [PeerTransportCoordinator]. Application code sends with [send] and
@@ -206,34 +205,31 @@ internal object AndroidTransferWire {
 }
 
 /**
- * Payload-free wake: writes a `wakeRequests` control document (pairing, author UID, server
- * timestamp, reason). The Function resolves the other pairing member and sends a content-free
- * FCM `peer_wake`. Only used in hybrid mode for `backgroundReady` peers.
+ * Payload-free wake: writes a `wakeRequests/{requestId}` control document built only by
+ * [WakeRequestPolicy] (pairing, caller, the other member of the active pairing, logical region,
+ * one-time nonce, version, server timestamp). The Function validates it and sends that member a
+ * content-free FCM `peer_wake`. Only used in hybrid mode for `backgroundReady` peers.
  */
 private class AndroidCloudWake(private val context: Context) : WakePort {
     override suspend fun requestWake(request: WakeRequest): Boolean {
         if (DeviceManager.getSyncMode(context) != "hybrid") return false
         val pairingId = DeviceManager.getPairingId(context) ?: return false
-        return suspendCancellableCoroutine { continuation ->
-            CloudAuth.withUid(context, onFailure = {
-                CrossivaLog.cloudError("wake_auth", it)
-                if (continuation.isActive) continuation.resume(false)
-            }) { uid ->
-                runCatching {
-                    FirestoreManager.getDb(context).collection("wakeRequests").add(hashMapOf(
-                        "pairingId" to pairingId,
-                        "sourceUid" to uid,
-                        "reason" to request.reason.wire,
-                        "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                    )).addOnCompleteListener { task ->
-                        task.exception?.let { CrossivaLog.cloudError("wake_request", it) }
-                        if (continuation.isActive) continuation.resume(task.isSuccessful)
-                    }
-                }.onFailure {
-                    CrossivaLog.cloudError("wake_request", it)
-                    if (continuation.isActive) continuation.resume(false)
-                }
-            }
+        val uid = CloudAuth.awaitUid(context) ?: return false
+        return try {
+            val db = FirestoreManager.getDb(context)
+            // The target is read from the authoritative pairing membership, never from local state.
+            val pairing = db.collection("pairings").document(pairingId).get().await().data
+            val requestId = WakeRequestPolicy.newRequestId()
+            val fields = WakeRequestPolicy.fields(requestId, pairingId, uid, pairing,
+                DeviceManager.getTargetRegion(context)) ?: return false
+            db.collection("wakeRequests").document(requestId)
+                .set(fields + ("timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp())).await()
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CrossivaLog.cloudError("wake_request", e)
+            false
         }
     }
 }
