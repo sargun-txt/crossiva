@@ -1,7 +1,8 @@
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
-const {resolveWakeupTarget, resolveTokenRoute, wakeupMessage, TOKEN_MAX_AGE_MS} = require("./routing");
+const {resolveWakeupTarget, resolveTokenRoute, wakeupMessage, peerWakeMessage,
+  isValidWakeRequest, TOKEN_MAX_AGE_MS} = require("./routing");
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -114,6 +115,56 @@ exports.cleanupNotifications = onSchedule({
 });
 
 /**
+ * Sends a content-free push to a validated pairing member. Routing uses only
+ * the stored, correctly scoped FCM registration of `destinationUid`; client
+ * metadata never chooses it.
+ * @param {string} pairingId validated pairing
+ * @param {string} destinationUid other authenticated member
+ * @param {function(string): Object} messageFor builds the FCM message for a token
+ */
+async function sendToPairingMember(pairingId, destinationUid, messageFor) {
+  const tokenDoc = await db.collection("fcmTokens").doc(destinationUid).get();
+  const record = tokenDoc.exists ? tokenDoc.data() : null;
+  const regionalProjectId = admin.app().options.projectId ||
+    process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
+  const route = resolveTokenRoute(record && {
+    ...record,
+    lastUpdatedMs: record.lastUpdated && typeof record.lastUpdated.toMillis === "function" ?
+      record.lastUpdated.toMillis() : null,
+  }, pairingId, regionalProjectId, {
+    senderId: process.env.ANDROID_PUSH_SENDER_ID,
+    applicationId: process.env.ANDROID_PUSH_APP_ID,
+  });
+  if (!route) {
+    console.log("No current, correctly scoped FCM registration for the destination.");
+    return;
+  }
+
+  // ADC must be explicitly granted FCM send permission in route.projectId.
+  // This named app changes only the FCM endpoint; regional Firestore remains `db`.
+  const sender = route.projectId === regionalProjectId ? admin.app() :
+    (admin.apps.find((app) => app && app.name === `push-${route.projectId}`) ||
+      admin.initializeApp({
+        credential: admin.credential.applicationDefault(),
+        projectId: route.projectId,
+      }, `push-${route.projectId}`));
+  try {
+    await admin.messaging(sender).send(messageFor(route.token));
+    console.log("Sent content-free wake push to the other member.");
+  } catch (error) {
+    console.error("Error sending wake push.", error.code || "");
+    if (error.code === "messaging/registration-token-not-registered") {
+      // Do not remove a newer refreshed token that arrived during this send.
+      await db.runTransaction(async (transaction) => {
+        const latest = await transaction.get(tokenDoc.ref);
+        if (latest.exists && latest.data().token === route.token &&
+            latest.data().projectId === route.projectId) transaction.delete(tokenDoc.ref);
+      });
+    }
+  }
+}
+
+/**
  * Triggers when a new clipboard item is created in Firestore.
  * This happens when BLE/TCP fails and the device falls back to Cloud Sync.
  * The function sends a silent `wake_up` push to the other member of the
@@ -148,45 +199,7 @@ exports.notifyPairedDevice = onDocumentCreated("clipboardItems/{docId}", async (
     return;
   }
 
-  const tokenDoc = await db.collection("fcmTokens").doc(destinationUid).get();
-  const record = tokenDoc.exists ? tokenDoc.data() : null;
-  const regionalProjectId = admin.app().options.projectId ||
-    process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
-  const route = resolveTokenRoute(record && {
-    ...record,
-    lastUpdatedMs: record.lastUpdated && typeof record.lastUpdated.toMillis === "function" ?
-      record.lastUpdated.toMillis() : null,
-  }, item.pairingId, regionalProjectId, {
-    senderId: process.env.ANDROID_PUSH_SENDER_ID,
-    applicationId: process.env.ANDROID_PUSH_APP_ID,
-  });
-  if (!route) {
-    console.log("No current, correctly scoped FCM registration for the destination.");
-    return;
-  }
-
-  // ADC must be explicitly granted FCM send permission in route.projectId.
-  // This named app changes only the FCM endpoint; regional Firestore remains `db`.
-  const sender = route.projectId === regionalProjectId ? admin.app() :
-    (admin.apps.find((app) => app && app.name === `push-${route.projectId}`) ||
-      admin.initializeApp({
-        credential: admin.credential.applicationDefault(),
-        projectId: route.projectId,
-      }, `push-${route.projectId}`));
-  try {
-    await admin.messaging(sender).send(wakeupMessage(route.token));
-    console.log("Sent wake_up push to the other pairing member.");
-  } catch (error) {
-    console.error("Error sending wake_up push.", error.code || "");
-    if (error.code === "messaging/registration-token-not-registered") {
-      // Do not remove a newer refreshed token that arrived during this send.
-      await db.runTransaction(async (transaction) => {
-        const latest = await transaction.get(tokenDoc.ref);
-        if (latest.exists && latest.data().token === route.token &&
-            latest.data().projectId === route.projectId) transaction.delete(tokenDoc.ref);
-      });
-    }
-  }
+  await sendToPairingMember(item.pairingId, destinationUid, wakeupMessage);
 });
 
 // Offline cleanup/reinstall can leave unreachable identities. Expire their registrations.
@@ -199,3 +212,40 @@ exports.cleanupFCMTokens = onSchedule("every 24 hours", async () => {
         latest.data().lastUpdated.toMillis() < cutoff.toMillis()) transaction.delete(doc.ref);
   })));
 });
+
+/**
+ * Payload-free peer wake. A pairing member writes `wakeRequests/{id}` (rules
+ * allow only pairingId/sourceUid/reason/timestamp). The other member receives
+ * `{type: "peer_wake"}`; the transfer itself then happens peer-to-peer over
+ * authenticated TCP v2. The request is deleted after processing.
+ */
+/**
+ * @param {Object} event Firestore create event for a wake request
+ */
+async function onWakeRequest(event) {
+  const snapshot = event.data;
+  if (!snapshot) return;
+  try {
+    const request = snapshot.data();
+    if (!isValidWakeRequest(request)) {
+      console.log("Malformed wake request. Skipping push.");
+      return;
+    }
+    const pairingDoc =
+      await db.collection("pairings").doc(request.pairingId).get();
+    if (!pairingDoc.exists) return;
+    const destinationUid =
+      resolveWakeupTarget(request, pairingDoc.data(), pairingDoc.id);
+    if (!destinationUid) {
+      console.log("Wake request is not from a complete v2 pairing member.");
+      return;
+    }
+    await sendToPairingMember(
+        request.pairingId, destinationUid, peerWakeMessage);
+  } finally {
+    await snapshot.ref.delete().catch(() => {});
+  }
+}
+
+exports.notifyPeerWake =
+  onDocumentCreated("wakeRequests/{requestId}", onWakeRequest);

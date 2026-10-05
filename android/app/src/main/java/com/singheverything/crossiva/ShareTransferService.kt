@@ -127,37 +127,13 @@ class ShareTransferService : Service() {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.notify(NOTIFICATION_ID, createNotification(title))
 
-            // Hand off to LocalSyncManager
-            LocalSyncManager.onClipboardContentSharedFiles(applicationContext, sharedFiles)
-
-            // Wait for completion
+            // Hand off to the transfer coordinator and stay alive until every file is terminal.
+            val transferIds = LocalSyncManager.onClipboardContentSharedFiles(applicationContext, sharedFiles)
             collectorJob = scope.launch {
-                LocalSyncManager.state.collect { state ->
-                    when (state) {
-                        is LocalSyncManager.SyncState.Found,
-                        is LocalSyncManager.SyncState.Connecting,
-                        is LocalSyncManager.SyncState.SendingWakeup,
-                        is LocalSyncManager.SyncState.Streaming -> {
-                            hasStartedTransfer = true
-                        }
-                        is LocalSyncManager.SyncState.Success, is LocalSyncManager.SyncState.Failed -> {
-                            if (hasStartedTransfer) {
-                                stopForeground(STOP_FOREGROUND_REMOVE)
-                                stopSelf()
-                            }
-                        }
-                        is LocalSyncManager.SyncState.Idle -> {
-                            // If it's Idle but we already started transferring, it means it reset
-                            if (hasStartedTransfer) {
-                                stopForeground(STOP_FOREGROUND_REMOVE)
-                                stopSelf()
-                            }
-                        }
-                        else -> {
-                            // Other intermediate states like CheckingWifi or DiscoveringMac
-                        }
-                    }
-                }
+                val coordinator = com.singheverything.crossiva.transfer.CrossivaTransfers.coordinator(applicationContext)
+                transferIds.distinct().forEach { coordinator.await(it) }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
 

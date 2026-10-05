@@ -170,10 +170,10 @@ class OTPListeningService : BroadcastReceiver() {
 
                         // Write the OTP to the Android clipboard so it is ready to paste immediately.
                         ClipboardGhostActivity.copyToClipboard(appContext, otpCode)
-                        // Push directly via TCP/BLE so the OTP reaches the Mac on the local route
+                        // Send through the transfer coordinator (authenticated TCP v2) so the OTP reaches the Mac
                         // without depending on the ghost-activity read-back cycle (which can be
                         // silently suppressed by the deduplication guard in ClipboardAccessibilityService).
-                        LocalSyncManager.onClipboardContent(appContext, otpCode)
+                        LocalSyncManager.onOtpDetected(appContext, otpCode)
                         // Also publish to Firestore for the cloud/hybrid route.
                         OTPNotificationService.notifyOTPDetected(appContext, otpCode)
                         Toast.makeText(appContext, "OTP Copied: $otpCode", Toast.LENGTH_SHORT).show()

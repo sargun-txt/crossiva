@@ -126,6 +126,20 @@ service cloud.firestore {
       allow update: if false;
     }
 
+    // ── wakeRequests (payload-free control plane) ───────────────────────────
+    // A member asks the other device to wake for a peer-to-peer transfer. The document has no
+    // field able to carry clipboard/file/OTP content; the Function sends a content-free push
+    // and deletes it. Clients can never read, list, update or delete wake requests.
+    match /wakeRequests/{requestId} {
+      allow create: if isMember(request.resource.data.pairingId)
+        && request.resource.data.keys().hasOnly(['pairingId', 'sourceUid', 'reason', 'timestamp'])
+        && request.resource.data.keys().hasAll(['pairingId', 'sourceUid', 'reason', 'timestamp'])
+        && request.resource.data.sourceUid == request.auth.uid
+        && request.resource.data.reason == 'transfer'
+        && request.resource.data.timestamp == request.time;
+      allow get, list, update, delete: if false;
+    }
+
     // Validate both token creates and updates. Client reads remain forbidden.
     function isValidFcmToken() {
       return request.resource.data.keys().hasOnly(['token', 'platform', 'projectId', 'deviceId', 'deviceName', 'appVersion', 'lastUpdated', 'authProjectId', 'senderId', 'applicationId', 'pairingId'])

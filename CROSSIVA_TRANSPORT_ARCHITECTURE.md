@@ -1,0 +1,184 @@
+# Crossiva transport architecture
+
+Application and UI code no longer orchestrates BLE, TCP sockets, cloud wake, retries or
+transfer state. It calls one operation and observes the journal:
+
+| Platform | Send | Observe |
+|---|---|---|
+| Android | `CrossivaTransfers.send(context, OutgoingItem)` (via `LocalSyncManager` facades) | `coordinator.journal.snapshot` (`StateFlow`) |
+| macOS | `CrossivaTransfers.shared.send(OutgoingItem)` / `sendFiles(_:)` | `CrossivaTransfers.shared.records` (`@Published`) |
+
+`PeerTransportCoordinator` (Kotlin `transfer/PeerTransportCoordinator.kt`, Swift
+`PeerTransportCoordinator.swift`) decides how to establish and execute each secure transfer.
+The lifecycle it drives is specified in `CROSSIVA_TRANSFER_LIFECYCLE.md` and the shared fixture
+`protocol/transfer-lifecycle-v1.json`.
+
+## 1. Control plane vs data plane
+
+| Plane | Transport | May carry | Never carries |
+|---|---|---|---|
+| Control | BLE v2 (CLB2, authenticated + replay-checked) | endpoint resolution (`ping` → `ping_ack` with IP), transfer intent (`text_incoming`/`file_incoming` → `tcp_ready`), wakeup hint | clipboard, OTP, image or file payloads (outbound) |
+| Control | Firestore `wakeRequests` → FCM `peer_wake` | `pairingId`, author UID, `reason: "transfer"`, server timestamp | any content, sizes, names, IDs in the push |
+| Data | TCP v2 (CLS2): HMAC-authenticated header, AES-256-GCM chunks bound to session/type/size/index, replay cache | every payload | — |
+
+There is no other data plane. Removed in this change:
+
+- Android small-payload sends inside the BLE wakeup ping (`directPayload`).
+- Mac small-text sends inside the BLE `pushText` envelope.
+- Android `PendingCloudApproval` → `approveCloudTransfer` → `FirestoreManager.sendClipboard`.
+- Android hybrid-mode clipboard copies sent only to Firestore (`ClipboardAccessibilityService`).
+- Mac `uploadClipboard` fallback to Firestore when the local send failed.
+
+**Kept for backward compatibility (receive-only):**
+- Inbound BLE `pushText` from older Macs.
+- Inbound `clipboardItems` listeners and the legacy `wake_up` fetch.
+- The encrypted OTP `notifications` channel (`OTPNotificationService`), which is unchanged in this pass.
+
+Source-scan tests fail the build if an outbound Firestore clipboard/file write, an outbound BLE payload, or a payload stream outside the coordinator appears:
+- Android: `DataPlaneInvariantTest`
+- Mac: `runDataPlaneInvariantChecks`
+
+## 2. Transport selection
+
+```
+send(item, peer)
+  ├─ validating:     trust phase, key material, local policy           (no I/O)
+  │                  known capabilities: content + size gate          (no I/O)
+  ├─ connecting:     resolve authenticated-local endpoint
+  │     Android → Mac: Wi-Fi up → BLE IP resolution (or cached) → TCP reachability probe
+  │                    → BLE wakeup hint (control)
+  │     Mac → Android: BLE ping → ping_ack(IP) → text_incoming/file_incoming → tcp_ready
+  ├─ wakingPeer:     only if no endpoint AND wake permitted (below); one payload-free wake,
+  │                  then poll for a local endpoint for ≤ wakeWaitMs
+  ├─ authenticating: only if no negotiated capabilities for this peer (e.g. after restart)
+  │     Android: runs TcpSetupVerification (setup_probe/setup_ack, manifest exchange)
+  │     Mac:     waits for the phone's authenticated renegotiation (prompted by the BLE ping)
+  ├─ negotiating:    capability + limit gate against the authenticated negotiation result
+  ├─ sending:        authenticated TCP v2, chunk size chosen automatically
+  └─ verifying → completed
+```
+
+**Wake is permitted only if all of these hold:**
+- trust phase is `backgroundReady`;
+- hybrid mode;
+- negotiated capabilities, when known, include `cloudWake` and `backgroundWake`.
+
+`backgroundReady` can influence the wake strategy but never overrides trust or capability gates.
+
+**Chunk size (automatic Ultra-Fast):** files use 4 MiB chunks when they are ≥ 50 MiB or when the existing Ultra-Fast preference is set, provided the negotiated `maxChunkSize` allows it. Otherwise they use 1 MiB. Text, OTP and images always use 1 MiB. Every size uses the same authenticated encrypted frame.
+
+**Never downgrade.** There is no fallback to raw TCP, unauthenticated TCP, BLE payloads, plaintext or Firebase payload transport. If no authenticated data-plane path becomes available, the transfer fails with `peer_unreachable` (or `wake_failed`).
+
+## 3. Trust and capability gates
+
+Checked in this order before a payload socket is opened:
+
+1. Trust: `revoked` → `peer_revoked`; any phase that is not `trusted` / `localSetupPending` / `localReady` / `backgroundReady` → `peer_untrusted`.
+2. Pairing key available → else `key_unavailable`.
+3. Local policy. Android allows all coordinator sends; callers keep their existing sync toggles. Mac applies the existing `syncFromMac` preference to every outbound kind, as the previous file and clipboard paths did. Failure → `policy_blocked`.
+4. Negotiated capabilities exist for *this* peer (another peer's are no authority) → else authenticate/renegotiate, then `not_negotiated`.
+5. `tcpV2` transport negotiated → else `protocol_incompatible`.
+6. Content capability: text→`text`; OTP→`otp`+`text`; image→`image`; file→`file`, or `largeFile` when > 128 MiB. Missing → `capability_unsupported`.
+7. Size ≤ negotiated `maxFrameSize` (text/OTP/image) or `maxFileSize` (files) → else `payload_too_large`.
+
+Trust is re-checked:
+- after endpoint resolution,
+- after authentication,
+- at the capability gate,
+- immediately before the first payload byte (`PayloadListener.onPayloadStarted`).
+
+Revocation fails every active transfer with `peer_revoked`; queued transfers never start.
+
+`PeerCapabilityStore` remains the single capability authority. The coordinator reads it through a `CapabilityPort`:
+- Android reads `negotiatedFor(peerId)`.
+- macOS reads a thread-safe snapshot that the main-actor store updates.
+
+## 4. Renegotiation after restart
+
+Negotiated capabilities are memory-only, so they are lost when either app restarts.
+
+- **Android restart:** the first send enters `authenticating`, which runs the existing authenticated setup exchange (`TcpSetupVerification.verify`). If trust is `trusted` and has never been local-ready, success advances it through the existing `markLocalReady` path.
+- **Mac restart:** only the phone can initiate setup. The Mac's authenticated BLE `ping` (sent before every Mac→phone transfer) makes Android call `CrossivaTransfers.refreshNegotiation`. That call is rate-limited to once per 10 s and runs only for a trusted peer. The Mac's `authenticating` step waits up to 8 s for the authenticated result.
+
+No wire format, HKDF context, HMAC, replay or setup rule changed.
+
+## 5. Cloud wake (payload-free)
+
+```
+coordinator ─ WakeRequest(peerRef digest, reason) ─► platform WakePort
+  → Firestore wakeRequests/{id}: {pairingId, sourceUid == auth.uid, reason: "transfer", timestamp == request.time}
+  → Function notifyPeerWake: isValidWakeRequest + resolveWakeupTarget (complete v2 pairing,
+    author is a member) → sendToPairingMember → FCM {type: "peer_wake"} → delete request
+  → receiver: Android restarts BLE control (MacPushForegroundService) + refreshNegotiation;
+              Mac ensures the TCP v2 listener and BLE receiver are running. Nothing is fetched.
+```
+
+- **Rules:** clients can only create a wake request, and only as a pairing member writing as themselves, with exactly the four fields above. They can never read, list, update or delete one.
+- **Delivery:** `sendToPairingMember` is the routing/send code extracted from `notifyPairedDevice`, so both wake types share the same issuer validation.
+- **Not yet live:** this is source plus emulator- and unit-tested only. Wake delivery needs the Functions and rules deployed, which wasn't done.
+
+## 6. Retry, cancellation, recovery, errors
+
+See `CROSSIVA_TRANSFER_LIFECYCLE.md` §5–§8. Summary:
+- **Retries:** bounded (3 attempts, 500 ms → 1 s backoff) and only before the first payload byte.
+- **Cancellation:** terminal in every non-commit state, and never corrupts a destination.
+- **Restart:** closes in-flight transfers as `failed(interrupted)`. Nothing auto-resumes, because no peer declares `resumableTransfer`.
+- **Errors:** platform errors map to 19 stable domain codes.
+
+## 7. Receive side
+
+Inbound journal records are created only after the TCP v2 header MAC, timestamp, direction and replay checks pass. Unauthenticated traffic never enters the journal. Completion requires all of:
+- every chunk authenticated (AES-GCM, index/session-bound);
+- the byte count matching exactly;
+- for files, the destination commit succeeding.
+
+| Platform | Staging | Commit |
+|---|---|---|
+| Android | MediaStore entry with `IS_PENDING=1` (hidden) | `IS_PENDING=0` update must affect exactly one row |
+| macOS | hidden `.<uuid>.crossiva-partial` in the destination directory (`0600`, `O_EXCL`, `O_NOFOLLOW`) | `fsync`, then `renamex_np(RENAME_EXCL)` to the first free sanitized name (never clobbers); disk-write errors fail the transfer instead of crashing |
+
+A partial, unverified file is never visible under its final name.
+
+## 8. Security invariants (enforced by tests)
+
+- Payload is never sent before authenticated negotiation, or to an untrusted or revoked peer.
+- Payload is never sent over anything but TCP v2.
+- A cloud wake contains no content. `WakeRequest` has no content field; the rules and the Function reject extra fields.
+- No plaintext or cloud fallback; no silent retry across transports.
+- Logs (`TRANSFER_STATE`, `TRANSPORT_SELECTED`, `TRANSFER_FAILED`, `TRANSFER_RETRY`) contain only:
+  - the first 8 characters of a random transfer ID,
+  - state and failure codes,
+  - kind, chunk size and the woke flag.
+
+  They never contain content, OTPs, keys, MACs, pairing or peer IDs.
+- The journal persists metadata only; the peer is stored as a SHA-256 digest prefix.
+
+## 9. Simulation strategy
+
+Both platforms ship a deterministic fake-transport harness:
+- Android: `TransferSimulation`
+- Mac: `TransferSim` in `PolicyTests`
+
+It provides:
+- a virtual clock and sleeper, so backoff and wake waits run instantly;
+- scripted endpoint resolution (latency, unreachable, wake-delayed reachability);
+- scripted authentication (verified, unverified/bad HMAC, incompatible, slow → timeout);
+- scripted payload faults before and after the first byte (disconnect, timeout, auth, replay, integrity, I/O);
+- wake success, failure and delay, plus cancellation gates;
+- an event log for ordering assertions.
+
+On top of the harness:
+- **Android loopback test:** `CoordinatorWireIntegrationTest` runs the production `AndroidTransferWire` over real loopback TCP against the real TCP v2 verifier.
+- **Seeded property tests:** random lifecycle walks and randomized fault runs.
+- **Shared fixture:** asserted by both languages, so both state machines stay identical.
+
+## 10. Remaining physical validation
+
+None of this replaces two-device testing:
+- Mac↔Android transfers over real Wi-Fi and BLE, including the new TCP-only small-text path. That path adds a BLE round trip compared with the old single BLE notify.
+- Renegotiation-on-ping after a restart of either app.
+- `peer_wake` delivery after deploying the `wakeRequests` rules and the `notifyPeerWake` Function to each regional project.
+- Large-file 4 MiB chunking throughput.
+- Mac atomic commit to the user-chosen download folder, including security-scoped and external volumes.
+- Android MediaStore commit, and cancellation from notifications.
+- Background/doze behaviour.

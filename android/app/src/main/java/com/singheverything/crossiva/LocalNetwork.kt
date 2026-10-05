@@ -71,19 +71,6 @@ fun LocalNetworkScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    // Cloud-transfer approval dialog
-    val pendingCloud = syncState as? LocalSyncManager.SyncState.PendingCloudApproval
-    if (pendingCloud != null) {
-        CloudApprovalDialog(
-            sizeBytes = pendingCloud.contentSizeBytes,
-            onApprove = {
-                val lastContent = ClipboardAccessibilityService.lastSyncedContent
-                LocalSyncManager.approveCloudTransfer(context, lastContent)
-            },
-            onDismiss = { LocalSyncManager.resetToIdle() }
-        )
-    }
-
     Box(
         modifier = modifier.fillMaxSize()
     ) {
@@ -103,39 +90,7 @@ private fun describeLocalNetworkState(state: LocalSyncManager.SyncState): String
     LocalSyncManager.SyncState.Connecting -> "Connecting"
     is LocalSyncManager.SyncState.Streaming -> "Streaming progress=${state.progress}"
     LocalSyncManager.SyncState.Success -> "Success"
-    is LocalSyncManager.SyncState.PendingCloudApproval -> "Pending cloud approval size=${state.contentSizeBytes}"
     is LocalSyncManager.SyncState.Failed -> "Failed: ${state.reason}"
-}
-
-// ── Cloud approval dialog ─────────────────────────────────────────────────────
-
-@Composable
-private fun CloudApprovalDialog(
-    sizeBytes: Long,
-    onApprove: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sizeMb = "%.1f".format(sizeBytes / (1024f * 1024f))
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title   = { Text("Not on same network") },
-        text    = {
-            Text(
-                "Your Mac isn't reachable on this network. " +
-                "Send $sizeMb MB via cloud (Firebase)? " +
-                "This uses your internet connection."
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onApprove,
-                colors  = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))
-            ) { Text("Send via Cloud") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Skip") }
-        }
-    )
 }
 
 // ── Main content ──────────────────────────────────────────────────────────────
@@ -166,8 +121,7 @@ private fun LocalNetworkContent(
         is LocalSyncManager.SyncState.Success ->
             arrayOf(StepStatus.DONE, StepStatus.DONE, StepStatus.DONE)
 
-        is LocalSyncManager.SyncState.Failed,
-        is LocalSyncManager.SyncState.PendingCloudApproval ->
+        is LocalSyncManager.SyncState.Failed ->
             arrayOf(StepStatus.DONE, StepStatus.DONE, StepStatus.PENDING)
     }
 
@@ -183,7 +137,6 @@ private fun LocalNetworkContent(
             "Sending… $pct%"
         }
         is LocalSyncManager.SyncState.Success         -> "Secure local connection established"
-        is LocalSyncManager.SyncState.PendingCloudApproval -> "Not on same network"
         is LocalSyncManager.SyncState.Failed          -> syncState.reason
     }
 

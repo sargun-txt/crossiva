@@ -16,10 +16,9 @@ import org.json.JSONObject
  *   stored in [DeviceManager].
  * - Parsing the JSON payload embedded in the Mac app's pairing QR code.
  * - Creating and deleting pairing documents in the `pairings` collection.
- * - Encrypting outgoing clipboard text and decrypting incoming clipboard text using
- *   AES-256-GCM with the session key exchanged during pairing.
- * - Writing encrypted clipboard items to the `clipboardItems` collection and listening
- *   for new items from the Mac via a real-time snapshot listener.
+ * - Decrypting legacy incoming clipboard items (AES-256-GCM, pairing key) from older peers.
+ *   Crossiva never writes clipboard/file payloads to Firestore: payloads travel peer-to-peer
+ *   over authenticated TCP v2 via the transfer coordinator; Firebase is control plane only.
  * - Batch-deleting all clipboard items for a pairing (cloud clipboard clear).
  */
 object FirestoreManager {
@@ -198,49 +197,6 @@ object FirestoreManager {
         return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
     }
 
-    /**
-     * Encrypts a plain-text string using AES-256-GCM and returns a Base64-encoded result.
-     *
-     * A fresh cryptographically random 12-byte IV is generated for every invocation using
-     * [java.security.SecureRandom], ensuring that encrypting the same plaintext twice
-     * produces different ciphertexts (semantic security / IND-CPA).
-     *
-     * **Output binary layout** (after Base64 decoding):
-     * ```
-     * [ 12-byte random IV ][ ciphertext ][ 16-byte GCM authentication tag ]
-     * ```
-     *
-     * If encryption fails for any reason, the function logs an error and returns [plainText]
-     * unencrypted as a last resort so that the clipboard content is not silently lost.
-     *
-     * @param context   Used to retrieve the shared AES key from [DeviceManager].
-     * @param plainText The clipboard text to encrypt.
-     * @return Base64-encoded (NO_WRAP) encrypted payload ready to be stored in Firestore.
-     */
-    private fun encryptData(context: Context, plainText: String): String {
-        return try {
-            val secret = getSharedSecret(context)
-                ?: throw IllegalStateException("No encryption key — device is not paired")
-            val keySpec = javax.crypto.spec.SecretKeySpec(hexStringToByteArray(secret), "AES")
-            val cipher  = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-
-            // A fresh random IV is generated for every call, ensuring ciphertext uniqueness.
-            val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, keySpec, javax.crypto.spec.GCMParameterSpec(128, iv))
-
-            val ciphertext = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-
-            // Concatenate IV + ciphertext into a single byte array, then Base64-encode it.
-            val combined = ByteArray(iv.size + ciphertext.size)
-            System.arraycopy(iv, 0, combined, 0, iv.size)
-            System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
-
-            android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
-        } catch (e: Exception) {
-            Log.e("FirestoreManager", "Encryption failed", e)
-            throw e // do NOT send plaintext; abort the upload instead
-        }
-    }
 
     /**
      * Converts a lowercase or uppercase hex string (e.g. `"4a2f3c..."`) to a raw [ByteArray].
@@ -520,66 +476,6 @@ object FirestoreManager {
             }
     }
 
-    /**
-     * Encrypts [text] with [encryptData] and writes it to the `clipboardItems` Firestore
-     * collection as a new document.
-     *
-     * The document records the pairing ID, the source device ID (so the listener on the
-     * same device can filter it out), and a server-generated timestamp. The server timestamp
-     * is used by the Mac app to query only items newer than the last item it has seen.
-     *
-     * @param context   Application context.
-     * @param text      The plain-text clipboard content to encrypt and send.
-     * @param onSuccess Called when the document has been successfully written to Firestore.
-     * @param onFailure Called with the exception if the Firestore write fails.
-     */
-    fun sendClipboard(
-        context: Context,
-        text: String,
-        onSuccess: () -> Unit = {},
-        onFailure: (Exception) -> Unit = {}
-    ) {
-        if (DeviceManager.getSyncMode(context) != "hybrid") {
-            onFailure(IllegalStateException("Cloud sync disabled"))
-            return
-        }
-        val pairingId = DeviceManager.getPairingId(context)
-        if (pairingId == null) {
-            onFailure(Exception("No pairing ID found"))
-            return
-        }
-
-        val encryptedContent = try {
-            encryptData(context, text)
-        } catch (e: Exception) {
-            Log.e("FirestoreManager", "Cannot send clipboard: encryption failed", e)
-            DeviceManager.notifySecurityError(context, "Encryption failed — clipboard not sent")
-            onFailure(e)
-            return
-        }
-
-        // Requires an authenticated identity; the rules also require it to be a pairing member.
-        val uid = CloudAuth.currentUid(context)
-        val fields = CloudPairingAuth.clipboardItemFields(uid, pairingId, encryptedContent, DeviceManager.getDeviceId(context))
-        if (fields == null) {
-            if (uid == null) CloudAuth.withUid(context, onReady = {}, onFailure = {}) // sign in for next time
-            onFailure(IllegalStateException("Not signed in to cloud sync — clipboard not sent"))
-            return
-        }
-        val clipboardData = HashMap<String, Any>(fields).apply {
-            put("timestamp", com.google.firebase.firestore.FieldValue.serverTimestamp())
-        }
-
-        getDb(context).collection("clipboardItems")
-            .add(clipboardData)
-            .addOnSuccessListener { onSuccess() }
-            .addOnFailureListener { exception ->
-                logCloudFailure(context, "clipboardItems(new document)", "create", exception)
-                Log.e("FirestoreManager", "Failed to send clipboard", exception)
-                handleListenError(context, exception)
-                onFailure(exception)
-            }
-    }
 
     /**
      * Deletes the pairing document from Firestore and then clears the locally persisted

@@ -8,6 +8,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.singheverything.crossiva.transfer.ContentKind
+import com.singheverything.crossiva.transfer.CrossivaTransfers
+import com.singheverything.crossiva.transfer.InboundTransfers
+import com.singheverything.crossiva.transfer.TransferFailure
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.google.firebase.crashlytics.FirebaseCrashlytics
@@ -170,17 +174,27 @@ object AndroidTcpReceiver {
                 Log.e(TAG, "receiveTextStream — rejected: unexpected type"); return@withContext
             }
 
+            // Journal only after the header authenticated; metadata only, never the text.
+            val inbound = CrossivaTransfers.inbound(context)
+            val transferId = inbound.begin(CrossivaTransfers.peerJournalRef(context), ContentKind.TEXT, header.totalSize)
+
             // 2. Chunks, each bound to this session and index. totalSize is plaintext bytes.
             val buffer = java.io.ByteArrayOutputStream(header.totalSize.coerceAtMost(10 * 1024 * 1024).toInt())
-            try {
+            val received = try {
                 TcpFrameProtocol.readChunks(inp, header, rootKey) { plain -> buffer.write(plain) }
             } catch (e: TcpFrameProtocol.FrameException) {
+                inbound.failed(transferId, InboundTransfers.failureFor(e.reason))
                 Log.e(TAG, "receiveTextStream — rejected: ${e.reason}"); return@withContext
+            } catch (e: java.io.IOException) {
+                inbound.failed(transferId, TransferFailure.INTERRUPTED)
+                throw e
             }
             client.runCatching { close() }
+            if (!inbound.verified(transferId, received, header.totalSize)) return@withContext
 
             val text = buffer.toString(Charsets.UTF_8.name())
             onReceived(text)
+            inbound.completed(transferId)
 
         } catch (e: Exception) {
             Log.e(TAG, "receiveTextStream error", e)
@@ -214,6 +228,8 @@ object AndroidTcpReceiver {
 
             // Track the MediaStore URI so we can delete the partial entry on failure
             var pendingUri: android.net.Uri? = null
+            val inbound = CrossivaTransfers.inbound(context)
+            var transferId: String? = null
 
             try {
                 val inp = client.getInputStream()
@@ -239,6 +255,9 @@ object AndroidTcpReceiver {
                 if (typeCode != TcpFrameProtocol.TYPE_FILE && typeCode != TcpFrameProtocol.TYPE_IMAGE) {
                     reject("unexpected type"); return@withContext
                 }
+                // Journal only after the header authenticated; metadata only.
+                transferId = inbound.begin(CrossivaTransfers.peerJournalRef(context),
+                    InboundTransfers.kindFor(typeCode), header.totalSize)
                 // totalSize is the plaintext byte count, authenticated by the header MAC.
                 val totalSize = header.totalSize
 
@@ -299,6 +318,7 @@ object AndroidTcpReceiver {
                         out.write(decrypted)
                         val done = received + decrypted.size
                         received = done
+                        transferId?.let { inbound.progress(it, done) }
 
                         val now = System.currentTimeMillis()
                         val dt = (now - lastUpdate) / 1000.0
@@ -330,31 +350,43 @@ object AndroidTcpReceiver {
                 // ── 6. Handle cancellation / incomplete transfer ──────────────
                 if (isCancelled) {
                     Log.w(TAG, "Transfer was cancelled midway")
+                    transferId?.let(inbound::cancelled)
                     showFailedNotification(context, fileName, "Cancelled by user")
                     deletePendingEntry(context, pendingUri)
                     return@withContext
                 }
 
-                if (received < totalSize) {
+                // Every chunk opened under its AEAD tag; the byte count must match exactly.
+                val verified = transferId?.let { inbound.verified(it, received, totalSize) } ?: (received == totalSize)
+                if (!verified || received < totalSize) {
                     Log.w(TAG, "Transfer incomplete: $received / $totalSize bytes")
                     showFailedNotification(context, fileName, "Connection dropped")
                     deletePendingEntry(context, pendingUri)
                     return@withContext
                 }
+                transferId?.let(inbound::committing)
 
                 // ── 7. Finalize ─────────────────────────────────────────────────
                 if (isImagePayload) {
                     stagedImageFile?.let { file ->
                         ClipboardGhostActivity.copyImageFileToClipboard(context, file.absolutePath)
                     }
+                    transferId?.let(inbound::completed)
                     // No Downloads notification for images — they're not going to Downloads at all now
                 } else {
+                    // Atomic commit: the entry stays IS_PENDING (hidden) until fully verified.
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pendingUri != null) {
                         val doneValues = ContentValues().apply {
                             put(MediaStore.Downloads.IS_PENDING, 0)
                         }
-                        resolver.update(pendingUri!!, doneValues, null, null)
+                        if (resolver.update(pendingUri!!, doneValues, null, null) != 1) {
+                            transferId?.let { inbound.failed(it, TransferFailure.IO_FAILED, "commit_failed") }
+                            deletePendingEntry(context, pendingUri)
+                            showFailedNotification(context, fileName, "Could not save file")
+                            return@withContext
+                        }
                     }
+                    transferId?.let(inbound::completed)
                     var finalUri = pendingUri
                     if (finalUri == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                         @Suppress("DEPRECATION")
@@ -365,6 +397,14 @@ object AndroidTcpReceiver {
                 }
 
             } catch (e: Exception) {
+                transferId?.let { id ->
+                    when {
+                        isCancelled -> inbound.cancelled(id)
+                        e is TcpFrameProtocol.FrameException -> inbound.failed(id, InboundTransfers.failureFor(e.reason))
+                        e is java.io.IOException -> inbound.failed(id, TransferFailure.INTERRUPTED)
+                        else -> inbound.failed(id, TransferFailure.IO_FAILED)
+                    }
+                }
                 Log.e(TAG, "receiveFile error", e)
                 FirebaseCrashlytics.getInstance().recordException(e)
                 client.runCatching { close() }

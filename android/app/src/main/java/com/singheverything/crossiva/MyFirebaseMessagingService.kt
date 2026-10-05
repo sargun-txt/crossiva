@@ -135,6 +135,17 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
 
+                "peer_wake" -> {
+                    // Content-free control signal: the paired Mac wants to reach this phone.
+                    // Re-establish the BLE control link and fresh negotiated capabilities; the
+                    // payload itself will arrive only over authenticated TCP v2.
+                    if (!DeviceManager.currentTrustPhase(applicationContext).isTrusted) return
+                    MacPushForegroundService.startIfNeeded(applicationContext)
+                    serviceScope.launch {
+                        com.singheverything.crossiva.transfer.CrossivaTransfers.refreshNegotiation(applicationContext)
+                    }
+                }
+
                 "wake_up" -> {
                     if (!DeviceManager.isSyncFromMacEnabled(applicationContext)) {
                         return

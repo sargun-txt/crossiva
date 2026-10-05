@@ -105,12 +105,13 @@ class ClipboardAccessibilityService : AccessibilityService() {
          * Callback invoked by [ClipboardGhostActivity] after it successfully reads the
          * system clipboard on behalf of this service.
          *
-         * Performs three deduplication checks before uploading to Firestore:
+         * Performs three deduplication checks before handing the text to the transfer
+         * coordinator (authenticated TCP v2 only; clipboard payloads never go to the cloud):
          * 1. Rejects blank text.
          * 2. Rejects content whose hash matches [lastReadClipboardHash] (same read twice).
-         * 3. Rejects content already equal to [lastSyncedContent] (already uploaded).
+         * 3. Rejects content already equal to [lastSyncedContent] (already sent).
          *
-         * @param context The calling context (used to reach Firestore).
+         * @param context The calling context.
          * @param text    The plain-text string read from the clipboard.
          */
         fun onClipboardRead(context: Context, text: String) {
@@ -126,42 +127,9 @@ class ClipboardAccessibilityService : AccessibilityService() {
             }
             lastSyncedContent     = text
             lastReadClipboardHash = currentHash
-            // Upload to Firestore if hybrid sync is enabled
-            val syncMode = DeviceManager.getSyncMode(context)
-            if (syncMode == "hybrid") {
-                uploadToFirestoreStatic(context.applicationContext, text)
-            }
-
-            // Add minimum logic for LocalSyncManager support
-            if (syncMode != "hybrid") {
-                LocalSyncManager.onClipboardContent(context, text)
-            }
+            LocalSyncManager.onClipboardContent(context, text)
         }
 
-        /**
-         * Calls [FirestoreManager.sendClipboard] to persist [text] to the cloud.
-         *
-         * On failure the [lastSyncedContent] cache is cleared so that the next identical
-         * clipboard content will be retried rather than silently dropped.
-         *
-         * @param context Application context forwarded to [FirestoreManager].
-         * @param text    The clipboard text to upload.
-         */
-        private fun uploadToFirestoreStatic(context: Context, text: String) {
-            try {
-                FirestoreManager.sendClipboard(
-                    context   = context,
-                    text      = text,
-                    onSuccess = { },
-                    onFailure = { e: Exception ->
-                        Log.e(TAG, "Clipboard sync failed: ${e.message}")
-                        if (lastSyncedContent == text) lastSyncedContent = ""
-                    }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Exception in uploadToFirestoreStatic", e)
-            }
-        }
         /**
          * Returns the SHA-256 hex digest of [text].
          *

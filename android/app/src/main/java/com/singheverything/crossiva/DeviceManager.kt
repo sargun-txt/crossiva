@@ -298,7 +298,11 @@ object DeviceManager {
                 persistTrustPhase(prefs, result.to)
             }
         }
-        if (result.changed) Log.i("CrossivaTrust", "TRUST_STATE old=${result.from} new=${result.to} reason=$reason")
+        if (result.changed) {
+            Log.i("CrossivaTrust", "TRUST_STATE old=${result.from} new=${result.to} reason=$reason")
+            // Trust wins over transfers: losing trust aborts every active transfer.
+            com.singheverything.crossiva.transfer.CrossivaTransfers.onTrustChanged(result.to)
+        }
         return result
     }
 
@@ -489,6 +493,7 @@ object DeviceManager {
             }
             persistTrustPhase(getPrefs(context), TrustPhase.REVOKED)
             runtimeTrustPhase = TrustPhase.REVOKED
+            com.singheverything.crossiva.transfer.CrossivaTransfers.onTrustChanged(TrustPhase.REVOKED)
             transitionTrust(context, TrustEvent.RESET, "revocation_cleanup_complete")
         }
     }
@@ -567,8 +572,8 @@ object DeviceManager {
      * Returns `true` if the user has enabled clipboard sync from this Android device to
      * the paired Mac (default: `true`).
      *
-     * When `false`, [ClipboardAccessibilityService] still detects copy events but
-     * [FirestoreManager.sendClipboard] is not invoked.
+     * When `false`, [ClipboardAccessibilityService] still detects copy events but does not
+     * hand them to the transfer coordinator.
      */
     fun isSyncToMacEnabled(context: Context): Boolean =
         getPrefs(context).getBoolean(KEY_SYNC_TO_MAC, true)

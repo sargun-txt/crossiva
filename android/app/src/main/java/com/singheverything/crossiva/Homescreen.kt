@@ -637,8 +637,7 @@ fun Homescreen(
                     Column {
                         SectionHeader(text = "Actions", fontFamily = robotoFontFamily, scale = scale)
 
-                        // Sends a fixed test string to the Mac via Firestore to verify the
-                        // cloud sync pipeline is working end-to-end.
+                        // Sends a fixed test string through the transfer coordinator (local TCP v2).
                         ActionButton(
                             text = "Send Test Clipboard",
                             icon = Icons.Default.Share,
@@ -646,7 +645,7 @@ fun Homescreen(
                             fontFamily = robotoFontFamily,
                             scale = scale
                         ) {
-                             FirestoreManager.sendClipboard(context, "Hello from Crossiva! ")
+                             LocalSyncManager.onClipboardContent(context, "Hello from Crossiva! ")
                              Toast.makeText(context, "Sent to Mac!", Toast.LENGTH_SHORT).show()
                         }
 

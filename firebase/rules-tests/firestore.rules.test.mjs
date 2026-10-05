@@ -312,3 +312,48 @@ describe("Canada shared FCM issuer", () => {
     await assertFails(setDoc(doc(db(M), "fcmTokens", M), token({platform: "mac", authProjectId: "foreign"})));
   });
 });
+
+const wake = (overrides = {}) => ({
+  pairingId: P, sourceUid: A, reason: "transfer", timestamp: serverTimestamp(), ...overrides,
+});
+
+describe("wakeRequests (payload-free control plane)", () => {
+  beforeEach(async () => {
+    await seed(async (f) => {
+      await setDoc(doc(f, "pairings", P), activePairing(P, [A, M]));
+      await setDoc(doc(f, "pairings", P2), activePairing(P2, [S, "otherMac"]));
+    });
+  });
+
+  it("lets either pairing member request a wake as themselves", async () => {
+    await assertSucceeds(setDoc(doc(db(A), "wakeRequests", "w1"), wake()));
+    await assertSucceeds(setDoc(doc(db(M), "wakeRequests", "w2"), wake({ sourceUid: M })));
+  });
+
+  it("rejects strangers, impersonation and other pairings", async () => {
+    await assertFails(setDoc(doc(db(S), "wakeRequests", "w1"), wake({ sourceUid: S })));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ sourceUid: M })));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ pairingId: P2 })));
+    await assertFails(setDoc(doc(db(null), "wakeRequests", "w1"), wake()));
+  });
+
+  it("can never carry content or extra metadata", async () => {
+    for (const field of ["content", "text", "otp", "encryptedOTP", "payload", "fileName", "size", "deviceName"]) {
+      await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ [field]: "x" })), field);
+    }
+    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ reason: "clipboard" })));
+    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), wake({ timestamp: new Date(0) })));
+    const { reason, ...missing } = wake();
+    await assertFails(setDoc(doc(db(A), "wakeRequests", "w1"), missing));
+  });
+
+  it("is never readable, updatable or deletable by clients", async () => {
+    await seed(async (f) => setDoc(doc(f, "wakeRequests", "w1"), { ...wake(), timestamp: new Date() }));
+    for (const uid of [A, M, S]) {
+      await assertFails(getDoc(doc(db(uid), "wakeRequests", "w1")));
+      await assertFails(getDocs(query(collection(db(uid), "wakeRequests"), where("pairingId", "==", P))));
+      await assertFails(updateDoc(doc(db(uid), "wakeRequests", "w1"), { reason: "transfer" }));
+      await assertFails(deleteDoc(doc(db(uid), "wakeRequests", "w1")));
+    }
+  });
+});

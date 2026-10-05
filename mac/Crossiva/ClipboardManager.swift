@@ -110,7 +110,7 @@ class ClipboardManager: ObservableObject {
 
 
     /// Compares the current pasteboard change count to detect new content, deduplicates,
-    /// and calls uploadClipboard if the Mac→Android direction is enabled.
+    /// and hands new content to the transfer coordinator if the Mac→Android direction is enabled.
     private func checkClipboard() {
         let currentChangeCount = pasteboard.changeCount
         guard currentChangeCount != lastChangeCount else { return }
@@ -160,22 +160,11 @@ class ClipboardManager: ObservableObject {
 
         guard syncFromMac else { return }
 
-        if isLocalOnlyMode {
-            // In local-only mode there is no Firebase fallback, but sendTextToAndroid now
-            // handles the TCP fallback internally for large payloads — so we simply forward
-            // the completion result for logging purposes.
-            CrossivaServer.shared.sendTextToAndroid(finalPayload) { success in
-                if !success {
-                }
-            }
-        } else {
-            CrossivaServer.shared.sendTextToAndroid(finalPayload) { [weak self] success in
-                guard let self = self else { return }
-                if !success {
-                    self.uploadClipboard(text: finalPayload)
-                }
-            }
-        }
+        // Peer-to-peer only: the coordinator sends over authenticated TCP v2 and never falls
+        // back to the cloud. Images keep the existing in-band text-frame format (no wire change).
+        let item: OutgoingItem = historyText == "[Image]" ? .clipboardImage(finalPayload) : .text(finalPayload)
+        // Polling runs on a background queue; the transfer facade reads main-actor state.
+        DispatchQueue.main.async { CrossivaTransfers.shared.send(item) }
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -215,31 +204,6 @@ class ClipboardManager: ObservableObject {
 
 
     // MARK: - Firebase Sync
-
-    /// Encrypts the given text with AES-GCM and writes it to the `clipboardItems` collection.
-    private func uploadClipboard(text: String) {
-        guard !isLocalOnlyMode else {
-            return
-        }
-        let macDeviceId = DeviceManager.shared.getDeviceId()
-        let uid = FirebaseManager.shared.currentUid
-        if uid == nil {
-            // Sign in for next time; this copy is not uploaded (fail closed).
-            FirebaseManager.shared.withAuthenticatedUid { _ in }
-        }
-
-        // Nil when there is no Firebase identity, no pairing, or encryption failed.
-        guard var clipboardData = CloudPairingAuth.clipboardItemFields(
-            uid: uid, pairingId: PairingManager.shared.pairingId,
-            encryptedContent: encrypt(text), deviceId: macDeviceId) else { return }
-        clipboardData["timestamp"] = FieldValue.serverTimestamp()
-
-        db.collection("clipboardItems").addDocument(data: clipboardData) { error in
-            if error != nil {
-            }
-        }
-    }
-
 
     /// Attaches a Firestore snapshot listener for the most recent clipboard item from Android.
     /// Retries up to 5 times if pairingId is not yet available.
@@ -374,20 +338,6 @@ class ClipboardManager: ObservableObject {
 
     // MARK: - Encryption
 
-    /// AES-GCM encrypts a UTF-8 string and returns a Base64-encoded ciphertext.
-    private func encrypt(_ string: String) -> String? {
-        guard let data = string.data(using: .utf8) else { return nil }
-
-        do {
-            guard let secretHex = sharedSecretHex else { return nil }
-            let keyData = hexToData(hex: secretHex)
-            let key = SymmetricKey(data: keyData)
-            let sealedBox = try AES.GCM.seal(data, using: key)
-            return sealedBox.combined?.base64EncodedString()
-        } catch {
-            return nil
-        }
-    }
 
 
     /// AES-GCM decrypts a Base64-encoded ciphertext and returns the plain UTF-8 string.

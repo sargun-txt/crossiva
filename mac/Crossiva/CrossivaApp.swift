@@ -126,6 +126,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, MessagingDelegate, UNUserNot
     func applicationDidFinishLaunching(_ notification: Notification) {
         precondition(Thread.isMainThread)
         FirebaseManager.startOnMainThread() // Idempotent; protects delegate-only startup paths too.
+        // Transfer journal + coordinator; closes any transfer the previous run left in flight.
+        CrossivaTransfers.shared.start()
         // Process any files shared while the app was closed,
         // then observe for new shares arriving while running.
         processPendingBookmarks()
@@ -399,6 +401,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, MessagingDelegate, UNUserNot
     /// Handles incoming push notifications while the app is running.
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String : Any]) {
         reportFirebaseNotificationReceipt(userInfo)
+        if let type = userInfo["type"] as? String, type == "peer_wake" {
+            // Content-free control signal: the phone wants to reach this Mac peer-to-peer.
+            // Make sure the authenticated TCP v2 listener and BLE control are up; nothing is fetched.
+            if PairingManager.shared.trustPhase.isTrusted {
+                if !CrossivaServer.shared.isListening { CrossivaServer.shared.start() }
+                WakeupReceiver.shared.start()
+            }
+            return
+        }
         if let type = userInfo["type"] as? String, type == "wake_up" {
             // Fetch latest clipboard immediately
             ClipboardManager.shared.pullClipboard()

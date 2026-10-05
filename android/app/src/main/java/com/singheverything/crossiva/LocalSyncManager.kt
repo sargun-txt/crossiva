@@ -15,6 +15,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.takeWhile
+import com.singheverything.crossiva.transfer.ContentKind
+import com.singheverything.crossiva.transfer.CrossivaTransfers
+import com.singheverything.crossiva.transfer.OutgoingItem
+import com.singheverything.crossiva.transfer.TransferFailure
+import com.singheverything.crossiva.transfer.TransferRecord
+import com.singheverything.crossiva.transfer.TransferState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -73,8 +80,6 @@ object LocalSyncManager {
         object Connecting                  : SyncState()
         data class Streaming(val progress: Float, val speedString: String = "0 MB/s") : SyncState()
         object Success                     : SyncState()
-        /** Queued — waiting for user to decide on cloud transfer. */
-        data class PendingCloudApproval(val contentSizeBytes: Long) : SyncState()
         data class Failed(val reason: String) : SyncState()
     }
 
@@ -86,6 +91,7 @@ object LocalSyncManager {
     private var cachedMacIp: String? = null
     private var cachedMacIpTime: Long = 0L
     private var activeJob: Job? = null
+    @Volatile private var activeTransferId: String? = null
 
     /** How long (ms) a BLE-resolved Mac IP stays trusted before we re-resolve. */
     private const val IP_CACHE_TTL_MS = 120_000L   // 2 minutes
@@ -99,7 +105,6 @@ object LocalSyncManager {
         SyncState.Connecting -> "Connecting"
         is SyncState.Streaming -> "Streaming(progress=${"%.2f".format(state.progress)}, speed=${state.speedString})"
         SyncState.Success -> "Success"
-        is SyncState.PendingCloudApproval -> "PendingCloudApproval(size=${state.contentSizeBytes})"
         is SyncState.Failed -> "Failed(reason=${state.reason})"
     }
 
@@ -107,22 +112,18 @@ object LocalSyncManager {
         _state.value = state
     }
 
-    fun cancelTransfer() {
-        activeJob?.cancel()
+    fun cancelTransfer(context: Context) {
+        activeTransferId?.let { CrossivaTransfers.cancel(context, it) }
         setState(SyncState.Failed("Cancelled by user"), "User initiated cancel")
     }
 
     // ── Entry points ──────────────────────────────────────────────────────────
 
     /**
-     * Called from [ClipboardAccessibilityService] whenever clipboard content changes.
+     * Sends clipboard text, an image or a file to the paired Mac through
+     * [CrossivaTransfers] (authenticated TCP v2 only; no BLE payload or cloud fallback).
      *
-     * Picks the fastest available route and streams the payload to the Mac.
-     *
-     * @param context     Application context.
-     * @param content     Plain-text clipboard content (will be UTF-8 encoded).
      * @param contentType "text" | "image" | "file"
-     * @param file        Populated only when [contentType] == "file".
      */
     fun onClipboardContent(
         context:     Context,
@@ -131,21 +132,141 @@ object LocalSyncManager {
         file:        File?  = null,
         uri:         Uri?   = null
     ) {
-        activeJob?.cancel()
-        activeJob = scope.launch {
-            trySendWithRoute(context, content, contentType, file, uri)
+        val app = context.applicationContext
+        val item: OutgoingItem = when {
+            uri != null -> OutgoingItem.Streamed(ContentKind.FILE, displayName(app, uri) ?: "shared_file",
+                sizeOf(app, uri), uri.toString()) {
+                app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("stream unavailable")
+            }
+            file != null -> OutgoingItem.Streamed(
+                if (contentType == "image") ContentKind.IMAGE else ContentKind.FILE,
+                file.name, file.length(), file.absolutePath) { java.io.FileInputStream(file) }
+            contentType == "image" -> OutgoingItem.Streamed(ContentKind.IMAGE, null,
+                content.toByteArray().size.toLong(), "inline-image") { java.io.ByteArrayInputStream(content.toByteArray()) }
+            else -> OutgoingItem.Text(content)
+        }
+        submit(app, item, historyLabel = when (item.kind) {
+            ContentKind.TEXT -> content; ContentKind.IMAGE -> "Image"; else -> "File"
+        }, cleanup = { if (file != null && file.absolutePath.startsWith(app.cacheDir.absolutePath)) file.delete() })
+    }
+
+    /** Sends a detected one-time code as an OTP transfer (requires negotiated `otp`). */
+    fun onOtpDetected(context: Context, code: String) {
+        // The listener also writes the code to the Android clipboard; mark it as already
+        // synced so that clipboard write is not echoed back as a second (text) transfer.
+        ClipboardAccessibilityService.lastSyncedContent = code
+        submit(context.applicationContext, OutgoingItem.Otp(code), historyLabel = code)
+    }
+
+    /**
+     * Sends shared files one by one and returns their transfer IDs (duplicates resolve to the
+     * existing ID). Each PFD is closed when its transfer reaches a terminal state.
+     */
+    fun onClipboardContentSharedFiles(context: Context, sharedFiles: List<SharedFile>): List<String> {
+        val app = context.applicationContext
+        return sharedFiles.map { sf ->
+            val item = OutgoingItem.Streamed(ContentKind.FILE, sf.fileName, sf.fileSize,
+                sf.uri?.toString() ?: sf.file?.absolutePath ?: sf.fileName) {
+                when {
+                    sf.pfd != null -> java.io.FileInputStream(sf.pfd.fileDescriptor).also { it.channel.position(0) }
+                    sf.uri != null -> app.contentResolver.openInputStream(sf.uri) ?: throw java.io.IOException("stream unavailable")
+                    else -> java.io.FileInputStream(requireNotNull(sf.file))
+                }
+            }
+            submit(app, item, historyLabel = "File", cleanup = { runCatching { sf.pfd?.close() } })
         }
     }
 
-    fun onClipboardContentSharedFiles(context: Context, sharedFiles: List<SharedFile>) {
-        if (sharedFiles.isEmpty()) return
-        activeJob?.cancel()
-        activeJob = scope.launch {
-            for ((index, sf) in sharedFiles.withIndex()) {
-                trySendWithRoute(context, "", "file", sharedFile = sf)
+    /** Hands [item] to the coordinator and projects its journal record onto [state]. */
+    private fun submit(context: Context, item: OutgoingItem, historyLabel: String, cleanup: () -> Unit = {}): String {
+        val ticket = CrossivaTransfers.send(context, item)
+        if (ticket.duplicate) { cleanup(); return ticket.transferId }
+        activeTransferId = ticket.transferId
+        scope.launch {
+            try {
+                observe(context, ticket.transferId, item, historyLabel)
+            } finally {
+                cleanup()
             }
-            setState(SyncState.Idle, "Finished sending ${sharedFiles.size} files")
         }
+        return ticket.transferId
+    }
+
+    private suspend fun observe(context: Context, id: String, item: OutgoingItem, historyLabel: String) {
+        val coordinator = CrossivaTransfers.coordinator(context)
+        val large = item.declaredSize > 1_000_000
+        var lastBytes = -1L
+        coordinator.journal.snapshot.takeWhile { list ->
+            val record = list.firstOrNull { it.transferId == id } ?: return@takeWhile false
+            if (activeTransferId == id) setState(projection(record), "transfer ${record.state.wire}")
+            if (record.state == TransferState.SENDING && large && record.bytesTransferred != lastBytes) {
+                lastBytes = record.bytesTransferred
+                val pct = if (item.declaredSize > 0) (record.bytesTransferred * 100 / item.declaredSize).toInt() else 0
+                showSendProgressNotification(context, (item as? OutgoingItem.Streamed)?.name ?: "File", pct, item.declaredSize)
+            }
+            !record.state.isTerminal
+        }.collect { }
+        val record = coordinator.journal.get(id) ?: return
+        val history = com.singheverything.crossiva.db.HistoryRepository.getInstance(context)
+        val type = item.kind.wire.replaceFirstChar { it.titlecase(java.util.Locale.getDefault()) }
+        when (record.state) {
+            TransferState.COMPLETED -> {
+                history.addSent(content = historyLabel.takeUnless { item.kind == ContentKind.FILE } ?: "File Sent", type = type)
+                if (large || item.kind == ContentKind.FILE) showSendCompleteNotification(context)
+            }
+            TransferState.FAILED -> {
+                history.addSent(content = if (item.kind == ContentKind.TEXT || item.kind == ContentKind.OTP) historyLabel
+                    else "${type} Transfer Failed", type = type, isSuccess = false)
+                if (large || item.kind == ContentKind.FILE) showSendFailedNotification(context, userMessage(record.failureCode))
+            }
+            TransferState.CANCELLED -> if (large) showSendFailedNotification(context, "Cancelled")
+            else -> Unit
+        }
+    }
+
+    /** UI projection of a journal record. Status text never contains content. */
+    private fun projection(record: TransferRecord): SyncState = when (record.state) {
+        TransferState.QUEUED, TransferState.VALIDATING -> SyncState.CheckingWifi
+        TransferState.WAKING_PEER -> SyncState.SendingWakeup
+        TransferState.CONNECTING, TransferState.AUTHENTICATING, TransferState.NEGOTIATING -> SyncState.Connecting
+        TransferState.SENDING, TransferState.RECEIVING, TransferState.VERIFYING, TransferState.COMMITTING ->
+            SyncState.Streaming(if (record.declaredSize > 0) (record.bytesTransferred.toFloat() / record.declaredSize).coerceIn(0f, 1f) else 0f)
+        TransferState.COMPLETED -> SyncState.Success
+        TransferState.FAILED -> SyncState.Failed(userMessage(record.failureCode))
+        TransferState.CANCELLED -> SyncState.Failed("Cancelled by user")
+    }
+
+    /** Stable failure code → user-facing text (no raw exceptions). */
+    fun userMessage(code: TransferFailure?): String = when (code) {
+        TransferFailure.PEER_UNREACHABLE, TransferFailure.WAKE_FAILED -> "Mac isn't reachable. Connect both devices to the same Wi-Fi."
+        TransferFailure.CONNECTION_TIMEOUT, TransferFailure.TRANSIENT_DISCONNECT -> "Connection timed out"
+        TransferFailure.INTERRUPTED -> "Transfer was interrupted"
+        TransferFailure.CAPABILITY_UNSUPPORTED, TransferFailure.NOT_NEGOTIATED -> "Your Mac doesn't support this yet. Update Crossiva on both devices."
+        TransferFailure.PAYLOAD_TOO_LARGE -> "Too large for your Mac"
+        TransferFailure.PEER_UNTRUSTED, TransferFailure.PEER_REVOKED, TransferFailure.KEY_UNAVAILABLE -> "Pair again to keep syncing"
+        TransferFailure.AUTHENTICATION_FAILED, TransferFailure.REPLAY_REJECTED, TransferFailure.INTEGRITY_FAILED ->
+            "Secure connection could not be verified"
+        TransferFailure.PROTOCOL_INCOMPATIBLE -> "Update required on one of your devices"
+        TransferFailure.POLICY_BLOCKED -> "Sending is turned off"
+        TransferFailure.IO_FAILED -> "Couldn't read the file"
+        TransferFailure.CANCELLED -> "Cancelled by user"
+        TransferFailure.UNKNOWN, null -> "Transfer failed"
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? =
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else null
+        }
+
+    private fun sizeOf(context: Context, uri: Uri): Long {
+        var size = -1L
+        try { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { size = it.length } } catch (_: Exception) {}
+        if (size <= 0) context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst() && index >= 0) size = cursor.getLong(index)
+        }
+        return size
     }
 
     /**
@@ -169,20 +290,6 @@ object LocalSyncManager {
         scope.launch {
             if (!isWifiConnected(context)) return@launch
             resolveMacIpViaBle(context)?.let { ip ->
-            }
-        }
-    }
-
-    /** Approve cloud transfer after user confirmation. */
-    fun approveCloudTransfer(context: Context, content: String) {
-        scope.launch {
-            withContext(Dispatchers.Main) {
-                FirestoreManager.sendClipboard(
-                    context   = context,
-                    text      = content,
-                    onSuccess = { _state.value = SyncState.Success },
-                    onFailure = { e -> _state.value = SyncState.Failed("Cloud: ${e.message}") }
-                )
             }
         }
     }
@@ -251,322 +358,6 @@ object LocalSyncManager {
         return false
     }
 
-    // ── Core routing logic ────────────────────────────────────────────────────
-
-    private suspend fun trySendWithRoute(
-        context:     Context,
-        content:     String,
-        contentType: String,
-        file:        File? = null,
-        uri:         Uri? = null,
-        sharedFile:  SharedFile? = null
-    ) {
-        setState(SyncState.CheckingWifi, "transfer route: starting")
-
-        val hexKey = DeviceManager.getEncryptionKey(context)
-        if (hexKey.isNullOrEmpty()) {
-            setState(SyncState.Failed("Not paired — no encryption key"), "transfer route aborted")
-            return
-        }
-
-        val payloadSize = when {
-            uri != null -> {
-                var size = -1L
-                try {
-                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use {
-                        size = it.length
-                    }
-                } catch (_: Exception) {}
-                if (size <= 0) {
-                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (sizeIndex >= 0) {
-                                size = cursor.getLong(sizeIndex)
-                            }
-                        }
-                    }
-                }
-                size
-            }
-            file != null -> file.length()
-            else -> content.toByteArray().size.toLong()
-        }
-
-        // If the payload is small enough (text or small files), push it directly
-        // over the BLE wakeup ping to completely bypass TCP latency.
-        // DO NOT use this for PFD-based sharedFiles (to avoid advancing the cursor and ruining Zero-Copy).
-        if (payloadSize <= 4000 && sharedFile == null) {
-            val payloadBytes = when {
-                uri != null -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-                file != null -> file.readBytes()
-                else -> content.toByteArray(Charsets.UTF_8)
-            }
-            val encryptedPayloadBytes = AesGcmCipher.encrypt(payloadBytes, hexKey)
-            val base64Payload = android.util.Base64.encodeToString(encryptedPayloadBytes, android.util.Base64.NO_WRAP)
-
-            val info = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)?.connectionInfo
-            val rawSsid = info?.ssid?.removeSurrounding("\"")
-            val ssid = if (rawSsid.isNullOrBlank()) null else if (rawSsid == "<unknown ssid>") (if (info.networkId != -1) "Wi-Fi Connected" else null) else rawSsid
-
-            val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
-            val ping = WakeupPing(
-                localIp = "",
-                tcpPort = 0,
-                payloadSize = payloadSize,
-                payloadType = contentType,
-                directPayload = base64Payload,
-                battery = (context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),
-                network = ssid,
-                deviceName = DeviceManager.getAndroidDeviceName(context)
-            )
-            WakeupPingSender.send(
-                context = context,
-                ping = ping,
-                onSent = { _, _ -> deferred.complete(true) },
-                onFailed = { deferred.complete(false) }
-            )
-
-            val bleSuccess = deferred.await()
-            if (bleSuccess) {
-                _state.value = SyncState.Success
-                com.singheverything.crossiva.db.HistoryRepository.getInstance(context).addSent(
-                    content = if (contentType == "file" || uri != null || file != null) "File Sent" else if (contentType == "image") "Image Sent" else content,
-                    type = contentType.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
-                )
-                // Always clean up temp cache files after BLE send
-                file?.delete()
-                return
-            }
-            // BLE failed — still clean up so it doesn't orphan if TCP also fails later
-            // (TCP path will re-read from URI if available, so file deletion is safe here only
-            //  when uri is the source of truth. If file is the sole source, keep it for TCP.)
-            if (uri != null) file?.delete()
-        }
-
-        if (!isWifiConnected(context)) {
-            Log.w(TAG, "Transfer route: Wi-Fi is not connected/enabled")
-            handleNoRoute(context, content, contentType)
-            return
-        }
-
-        // 1. Get Mac's live IP via BLE (or fall back to recent cache)
-        val macIp = resolveMacIpViaBle(context)
-            ?: DeviceManager.getMacLocalIp(context)
-        val macPort = DeviceManager.getMacLocalPort(context)
-
-        if (macIp != null && probeLan(macIp, macPort, "transfer BLE-resolved IP")) {
-            sendViaTcp(context, macIp, content, contentType, file, uri, hexKey, sharedFile)
-        } else {
-            // BLE-resolved IP not reachable or BLE unavailable
-            handleNoRoute(context, content, contentType)
-        }
-    }
-
-    private suspend fun sendViaTcp(
-        context:     Context,
-        macIp:       String,
-        content:     String,
-        contentType: String,
-        file:        File?,
-        uri:         Uri?,
-        hexKey:      String,
-        sharedFile:  SharedFile? = null
-    ) {
-        setState(SyncState.Found(macIp), "TCP send route selected")
-
-        val payloadSize = when {
-            sharedFile != null -> sharedFile.fileSize
-            uri != null -> {
-                var size = -1L
-                try {
-                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use {
-                        size = it.length
-                    }
-                } catch (_: Exception) {}
-                if (size <= 0) {
-                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (sizeIndex >= 0) {
-                                size = cursor.getLong(sizeIndex)
-                            }
-                        }
-                    }
-                }
-                size
-            }
-            file != null -> file.length()
-            else -> content.toByteArray().size.toLong()
-        }
-
-        setState(SyncState.Connecting, "connecting to $macIp:$TCP_PORT")
-
-        val macPort = DeviceManager.getMacLocalPort(context)
-        sendBleWakeup(context, macIp, payloadSize, contentType)
-
-        setState(SyncState.Connecting, "connecting to $macIp:$macPort")
-
-        try {
-            when {
-                sharedFile != null -> {
-                    setState(SyncState.Streaming(0f), "file transfer started")
-
-                    // Ultra Fast only selects larger encrypted chunks; it never disables encryption.
-                    val profile = CrossivaSender.TransferProfile.forUltraFast(
-                        DeviceManager.isUltraFastModeEnabled(context)
-                    )
-                    CrossivaSender.sendFileStream(
-                        ip = macIp,
-                        port = macPort,
-                        fileName = sharedFile.fileName,
-                        fileSize = sharedFile.fileSize,
-                        inputStreamProvider = {
-                            if (sharedFile.pfd != null) java.io.FileInputStream(sharedFile.pfd.fileDescriptor)
-                            else context.contentResolver.openInputStream(sharedFile.uri!!) ?: throw Exception("Failed to open stream")
-                        },
-                        hexKey = hexKey,
-                        profile = profile,
-                        onProgress = { p, s ->
-                            setState(SyncState.Streaming(p, s), "file transfer progress")
-                            if (payloadSize > 1_000_000) showSendProgressNotification(context, sharedFile.fileName, (p * 100).toInt(), payloadSize)
-                        }
-                    )
-
-                    // Cleanup PFD after transfer (whether successful or not)
-                    try { sharedFile.pfd?.close() } catch (e: Exception) {}
-                }
-                uri != null -> {
-                    var fileName = "shared_file"
-                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (nameIndex >= 0) {
-                                fileName = cursor.getString(nameIndex)
-                            }
-                        }
-                    }
-
-                    setState(SyncState.Streaming(0f), "file transfer started")
-                    CrossivaSender.sendFileStream(
-                        ip = macIp,
-                        port = macPort,
-                        fileName = fileName,
-                        fileSize = payloadSize,
-                        inputStreamProvider = { context.contentResolver.openInputStream(uri) ?: throw Exception("Failed to open stream") },
-                        hexKey = hexKey,
-                        onProgress = { p, s ->
-                            setState(SyncState.Streaming(p, s), "file transfer progress")
-                            if (payloadSize > 1_000_000) showSendProgressNotification(context, fileName, (p * 100).toInt(), payloadSize)
-                        }
-                    )
-                }
-                file != null && contentType == "image" -> {
-                    setState(SyncState.Streaming(0f), "image transfer started")
-                    CrossivaSender.sendImageFile(
-                        ip         = macIp,
-                        port       = macPort,
-                        file       = file,
-                        hexKey     = hexKey,
-                        onProgress = { p, s ->
-                            setState(SyncState.Streaming(p, s), "image transfer progress")
-                            if (payloadSize > 1_000_000) showSendProgressNotification(context, "Image", (p * 100).toInt(), payloadSize)
-                        }
-                    )
-                }
-                file != null -> {
-                    if (DeviceManager.isUltraFastModeEnabled(context)) {
-                        setState(SyncState.Streaming(0f), "ultra fast transfer started")
-
-                        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                        val wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "crossiva_uft_transfer_lock")
-
-                        try {
-                            wifiLock.acquire()
-                            // Same encrypted frame as normal mode, with larger chunks and buffers.
-                            CrossivaSender.sendFile(
-                                ip         = macIp,
-                                port       = macPort,
-                                file       = file,
-                                hexKey     = hexKey,
-                                profile    = CrossivaSender.TransferProfile.ULTRA_FAST,
-                                onProgress = { p, s ->
-                                    setState(SyncState.Streaming(p, s), "ultra fast transfer progress")
-                                    if (payloadSize > 1_000_000) showSendProgressNotification(context, "File", (p * 100).toInt(), payloadSize)
-                                }
-                            )
-                        } finally {
-                            if (wifiLock.isHeld) {
-                                wifiLock.release()
-                            }
-                            DeviceManager.setUltraFastModeEnabled(context, false)
-                        }
-                    } else {
-                        setState(SyncState.Streaming(0f), "file transfer started")
-                        CrossivaSender.sendFile(
-                            ip         = macIp,
-                            port       = macPort,
-                            file       = file,
-                            hexKey     = hexKey,
-                            onProgress = { p, s ->
-                                setState(SyncState.Streaming(p, s), "file transfer progress")
-                                if (payloadSize > 1_000_000) showSendProgressNotification(context, "File", (p * 100).toInt(), payloadSize)
-                            }
-                        )
-                    }
-                }
-                contentType == "image" -> {
-                    setState(SyncState.Streaming(0f), "image transfer started")
-                    CrossivaSender.sendImage(macIp, macPort, content.toByteArray(), hexKey)
-                }
-                else -> {
-                    setState(SyncState.Streaming(0f), "text transfer started")
-                    CrossivaSender.sendText(macIp, macPort, content, hexKey)
-                }
-            }
-            setState(SyncState.Success, "transfer complete via LAN")
-            com.singheverything.crossiva.db.HistoryRepository.getInstance(context).addSent(
-                content = if (contentType == "file" || uri != null || file != null) "File Sent" else if (contentType == "image") "Image Sent" else content,
-                type = contentType.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
-            )
-            if (payloadSize > 1_000_000 || uri != null) showSendCompleteNotification(context)
-        } catch (e: CancellationException) {
-            Log.w(TAG, "TCP send cancelled")
-            showSendFailedNotification(context, "Cancelled")
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "TCP send failed: ${e.message}")
-            com.singheverything.crossiva.db.HistoryRepository.getInstance(context).addSent(
-                content = if (contentType == "file" || uri != null || file != null) "File Transfer Failed" else if (contentType == "image") "Image Transfer Failed" else content,
-                type = contentType.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() },
-                isSuccess = false
-            )
-            showSendFailedNotification(context, "Connection error")
-            handleNoRoute(context, content, contentType)
-        } finally {
-            if (file != null && file.absolutePath.startsWith(context.cacheDir.absolutePath)) {
-                try { file.delete() } catch (_: Exception) {}
-            }
-        }
-    }
-
-
-    private fun handleNoRoute(context: Context, content: String, contentType: String) {
-        val syncMode = DeviceManager.getSyncMode(context)
-
-        if (syncMode == "hybrid" && contentType != "file") {
-            val sizeBytes = content.toByteArray().size.toLong()
-            if (sizeBytes <= 100 * 1024 * 1024) {
-                setState(SyncState.PendingCloudApproval(sizeBytes), "cloud fallback available")
-                return
-            }
-        }
-
-        val failure = if (syncMode == "hybrid") "File too large for cloud (>100 MB). Connect to same Wi-Fi."
-            else "Not on same network. Local sync only — connect to same Wi-Fi."
-        setState(SyncState.Failed(failure), "no route available; syncMode=$syncMode")
-    }
-
     private suspend fun verifyLocalRoute(context: Context) {
         setState(SyncState.CheckingWifi, "onboarding: checking local prerequisites")
         if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=persisted-pairing ip=${DeviceManager.getMacLocalIp(context)} port=${DeviceManager.getMacLocalPort(context)}")
@@ -631,7 +422,7 @@ object LocalSyncManager {
 
     // ── BLE wakeup helper ─────────────────────────────────────────────────────
 
-    private fun sendBleWakeup(context: Context, macIp: String, payloadSize: Long, type: String) {
+    internal fun sendBleWakeup(context: Context, macIp: String, payloadSize: Long, type: String) {
         setState(SyncState.SendingWakeup, "BLE wakeup requested: type=$type macIp=$macIp payload=$payloadSize")
         val androidIp = getLocalIpAddress(context) ?: macIp   // fallback: Mac already knows its own IP
 
@@ -724,7 +515,7 @@ object LocalSyncManager {
 
     // ── Utility ───────────────────────────────────────────────────────────────
 
-    private fun probeLan(host: String, port: Int, reason: String): Boolean {
+    internal fun probeLan(host: String, port: Int, reason: String): Boolean {
         if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=$reason socketTarget=$host:$port timeoutMs=$LAN_PROBE_MS")
         val ok = CrossivaSender.probeTcp(host, port, LAN_PROBE_MS)
         if (android.util.Log.isLoggable("CrossivaEndpoint", android.util.Log.DEBUG)) Log.d("CrossivaEndpoint", "source=$reason socketTarget=$host:$port reachable=$ok")
@@ -746,7 +537,7 @@ object LocalSyncManager {
         cachedMacIpTime = System.currentTimeMillis()
     }
 
-    private suspend fun resolveMacIpViaBle(context: Context, forceRefresh: Boolean = false): String? {
+    internal suspend fun resolveMacIpViaBle(context: Context, forceRefresh: Boolean = false): String? {
         // ── SSID-aware cache invalidation ────────────────────────────────────
         // If the current WiFi network differs from the one where we cached the
         // Mac's IP, that IP is stale (Mac got a new address on the new network).
@@ -816,7 +607,7 @@ object LocalSyncManager {
         return resolvedIp
     }
 
-    private fun isWifiConnected(context: Context): Boolean {
+    internal fun isWifiConnected(context: Context): Boolean {
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         @Suppress("DEPRECATION")
         val enabled = wm?.isWifiEnabled == true

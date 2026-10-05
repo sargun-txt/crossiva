@@ -116,6 +116,43 @@ nonisolated enum TransferSecurityPolicy {
     /// Atomically creates a new, empty file directly inside `directory`, never opening an
     /// existing one. On a name clash it tries "name (1).ext", "name (2).ext", …
     /// `preferredName` must already be sanitized.
+    /// Suffix of staging files. A partial file is hidden and never carries the final name.
+    static let partialSuffix = ".crossiva-partial"
+
+    /// Creates a hidden, exclusively-created staging file in `directory` (same volume as the
+    /// destination, so the final commit is an atomic rename). Its name never derives from
+    /// peer-supplied data.
+    static func createPartialFile(in directory: URL) throws -> (url: URL, handle: FileHandle) {
+        let url = directory.appendingPathComponent(".\(UUID().uuidString)\(partialSuffix)", isDirectory: false)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return (url, FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+    }
+
+    /// Atomically publishes a fully verified partial file under the first free variant of
+    /// `preferredName` in `directory`. `renamex_np(RENAME_EXCL)` never replaces an existing
+    /// file, so the final name is never visible before the bytes are complete and verified.
+    static func commitPartialFile(_ partial: URL, in directory: URL, preferredName: String) throws -> URL {
+        let base = preferredName as NSString
+        let ext = base.pathExtension
+        let stem = base.deletingPathExtension
+        let directoryPath = directory.standardizedFileURL.path
+        for attempt in 0..<maxUniqueNameAttempts {
+            let name = attempt == 0 ? preferredName : (ext.isEmpty ? "\(stem) (\(attempt))" : "\(stem) (\(attempt)).\(ext)")
+            let url = directory.appendingPathComponent(name, isDirectory: false)
+            guard url.deletingLastPathComponent().standardizedFileURL.path == directoryPath,
+                  url.lastPathComponent == name, !name.hasSuffix(partialSuffix) else { throw POSIXError(.EINVAL) }
+            if renamex_np(partial.path, url.path, UInt32(RENAME_EXCL)) == 0 {
+                _ = chmod(url.path, 0o644)
+                return url
+            }
+            let err = errno
+            if err == EEXIST { continue }
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+        }
+        throw POSIXError(.EEXIST)
+    }
+
     static func createUniqueFile(in directory: URL, preferredName: String) throws -> (url: URL, handle: FileHandle) {
         let base = preferredName as NSString
         let ext = base.pathExtension

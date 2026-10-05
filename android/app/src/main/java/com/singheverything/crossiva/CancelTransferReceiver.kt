@@ -14,7 +14,7 @@ class CancelTransferReceiver : BroadcastReceiver() {
                 AndroidTcpReceiver.cancel()
             }
             ACTION_CANCEL_SEND -> {
-                LocalSyncManager.cancelTransfer()
+                LocalSyncManager.cancelTransfer(context)
             }
         }
     }

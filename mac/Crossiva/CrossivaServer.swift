@@ -46,13 +46,13 @@ class CrossivaServer: ObservableObject {
 
     private var lastBytesSnapshot: Int64 = 0
     private var speedTimer: Timer?
-    private var queuedAndroidFiles: [URL] = []
 
     private var activeReceiveConnection: NWConnection?
     private var activeSendConnection: NWConnection?
     private var activeReceiveFileHandle: FileHandle?
+    /// Hidden staging file of the active receive; never the final, user-visible name.
     private var activeReceiveFileURL: URL?
-    private var activeSendFileURL: URL?
+    private var activeReceiveTransferId: String?
 
     private var listener: NWListener?
     /// Only a ready listener's actual bound port may be advertised over BLE.
@@ -354,33 +354,52 @@ class CrossivaServer: ObservableObject {
             self.startSpeedTimer()
         }
 
+        // Journal only after the header authenticated and passed size policy; metadata only.
+        let transferId = TransferRuntime.inbound.begin(peerRef: TransferRuntime.snapshot.peerJournalRef,
+                                                       kind: InboundTransfers.kind(forType: typeCode),
+                                                       declaredSize: totalSize)
         let rawName = header.fileName.isEmpty ? nil : String(data: header.fileName, encoding: .utf8)
-        beginPayload(connection: connection, header: header, rootKey: rootKey, rawFileName: rawName, destinationDir: destinationDir)
+        beginPayload(connection: connection, header: header, rootKey: rootKey, rawFileName: rawName,
+                     destinationDir: destinationDir, transferId: transferId)
     }
 
     /// Opens the destination (files only) and starts reading encrypted chunks.
     /// Files are always created fresh under `destinationDir`; an existing file is never opened.
-    private func beginPayload(connection: NWConnection, header: TcpFrameHeader, rootKey: SymmetricKey, rawFileName: String?, destinationDir: URL?) {
+    private func beginPayload(connection: NWConnection, header: TcpFrameHeader, rootKey: SymmetricKey, rawFileName: String?,
+                              destinationDir: URL?, transferId: String) {
         let fileName = TransferSecurityPolicy.sanitizedFileName(rawFileName)
             ?? "Crossiva_\(Int(Date().timeIntervalSince1970))"
 
+        // Files stream into a hidden staging file in the destination directory and are only
+        // published (atomic, no-clobber rename) after every chunk authenticated.
         var handle: FileHandle? = nil
-        var destUrl: URL? = nil
+        var partialUrl: URL? = nil
         if let destinationDir {
-            guard let created = try? TransferSecurityPolicy.createUniqueFile(in: destinationDir, preferredName: fileName) else {
+            guard let created = try? TransferSecurityPolicy.createPartialFile(in: destinationDir) else {
+                TransferRuntime.inbound.failed(transferId, .ioFailed, reason: "staging_failed")
                 connection.cancel()
                 return
             }
             handle = created.handle
-            destUrl = created.url
+            partialUrl = created.url
             self.activeReceiveFileHandle = handle
-            self.activeReceiveFileURL = destUrl
+            self.activeReceiveFileURL = partialUrl
         }
+        self.activeReceiveTransferId = transferId
 
-        let displayName = destUrl?.lastPathComponent ?? fileName
-        DispatchQueue.main.async { self.currentTransferFileName = displayName }
+        DispatchQueue.main.async { self.currentTransferFileName = fileName }
 
-        readChunks(connection: connection, header: header, rootKey: rootKey, index: 0, buffer: Data(), fileName: displayName, fileHandle: handle, fileUrl: destUrl, accumulatedReceived: 0)
+        let commit = destinationDir.map { (directory: $0, preferredName: fileName) }
+        readChunks(connection: connection, header: header, rootKey: rootKey, index: 0, buffer: Data(), fileName: fileName,
+                   fileHandle: handle, fileUrl: partialUrl, accumulatedReceived: 0, transferId: transferId, commit: commit,
+                   writeFailed: WriteFailureFlag())
+    }
+
+    /// Set from the disk-write queue if any staged write throws (for example, disk full).
+    private final class WriteFailureFlag: @unchecked Sendable {
+        private let lock = NSLock(); private var failed = false
+        func set() { lock.lock(); failed = true; lock.unlock() }
+        var value: Bool { lock.lock(); defer { lock.unlock() }; return failed }
     }
 
     /// Where received files are saved: the user's preferred location, else ~/Downloads.
@@ -424,36 +443,42 @@ class CrossivaServer: ObservableObject {
         fileName:            String?,
         fileHandle:          FileHandle?,
         fileUrl:             URL?,
-        accumulatedReceived: Int64
+        accumulatedReceived: Int64,
+        transferId:          String,
+        commit:              (directory: URL, preferredName: String)?,
+        writeFailed:         WriteFailureFlag
     ) {
         let totalSize = header.totalSize
         let typeCode = header.type
 
-        func fail() {
+        func fail(_ failure: TransferFailure) {
             connection.cancel()
             fileHandle?.closeFile()
             if let fileUrl { try? FileManager.default.removeItem(at: fileUrl) }
             self.activeReceiveFileHandle = nil
             self.activeReceiveFileURL = nil
+            if self.activeReceiveTransferId == transferId { self.activeReceiveTransferId = nil }
+            TransferRuntime.inbound.failed(transferId, failure)
         }
 
         // Read 4-byte chunk length prefix
         readExact(connection: connection, length: 4) { [weak self] lenData in
             guard let self = self else { return }
-            guard let lenData = lenData,
-                  let expectedLen = try? TcpFrameProtocol.expectedSealedLength(header, index: index),
+            guard let lenData = lenData else { fail(.interrupted); return }
+            guard let expectedLen = try? TcpFrameProtocol.expectedSealedLength(header, index: index),
                   Int(lenData.readUInt32BE(at: 0)) == expectedLen else {
-                fail()
+                fail(.integrityFailed)
                 return
             }
 
             self.readExact(connection: connection, length: expectedLen) { [weak self] chunkData in
                 guard let self = self else { return }
-                guard let chunkData,
-                      let decrypted = try? TcpFrameProtocol.openChunk(chunkData, key: rootKey, header: header, index: index) else {
-                    fail()
+                guard let chunkData else { fail(.interrupted); return }
+                guard let decrypted = try? TcpFrameProtocol.openChunk(chunkData, key: rootKey, header: header, index: index) else {
+                    fail(.integrityFailed)
                     return
                 }
+                guard !writeFailed.value else { fail(.ioFailed); return }
 
                 var accumulated = buffer
                 var bytesToCount = 0
@@ -464,7 +489,7 @@ class CrossivaServer: ObservableObject {
                     self.diskWriteSemaphore.wait()
                     self.diskWriteQueue.async {
                         defer { self.diskWriteSemaphore.signal() }
-                        handle.write(decrypted)
+                        do { try handle.write(contentsOf: decrypted) } catch { writeFailed.set() }
                     }
                     bytesToCount = decrypted.count
                 } else {
@@ -473,6 +498,7 @@ class CrossivaServer: ObservableObject {
 
                 // Counts plaintext only; equals totalSize exactly after the last chunk.
                 let received = fileHandle != nil ? accumulatedReceived + Int64(bytesToCount) : Int64(accumulated.count)
+                TransferRuntime.inbound.progress(transferId, bytes: received)
                 DispatchQueue.main.async {
                     self.bytesReceived = received
                     self.transferProgress = totalSize > 0
@@ -481,17 +507,34 @@ class CrossivaServer: ObservableObject {
                 }
 
                 if received >= totalSize {
-                    // All chunks received
+                    // All chunks received and authenticated. Runs after every queued disk write.
                     self.diskWriteQueue.async {
-                        if typeCode != 0x03 {
-                            self.deliver(data: accumulated, typeCode: typeCode, fileName: fileName, fileUrl: fileUrl)
-                        } else {
-                            self.deliver(data: Data(), typeCode: typeCode, fileName: fileName, fileUrl: fileUrl)
+                        let inbound = TransferRuntime.inbound
+                        guard inbound.verified(transferId, received: received, declared: totalSize) else {
+                            fail(.interrupted); return
                         }
-                        fileHandle?.closeFile()
+                        guard let commit, let fileHandle, let fileUrl else {
+                            self.deliver(data: accumulated, typeCode: typeCode, fileName: fileName, fileUrl: nil)
+                            inbound.completed(transferId)
+                            return
+                        }
+                        // Durable bytes, then atomic no-clobber publish under the final name.
+                        guard !writeFailed.value, (try? fileHandle.synchronize()) != nil else { fail(.ioFailed); return }
+                        fileHandle.closeFile()
+                        inbound.committing(transferId)
+                        do {
+                            let finalUrl = try TransferSecurityPolicy.commitPartialFile(
+                                fileUrl, in: commit.directory, preferredName: commit.preferredName)
+                            inbound.completed(transferId)
+                            self.deliver(data: Data(), typeCode: typeCode, fileName: finalUrl.lastPathComponent, fileUrl: finalUrl)
+                        } catch {
+                            try? FileManager.default.removeItem(at: fileUrl)
+                            inbound.failed(transferId, .ioFailed, reason: "commit_failed")
+                        }
                         DispatchQueue.main.async {
                             self.activeReceiveFileHandle = nil
                             self.activeReceiveFileURL = nil
+                            if self.activeReceiveTransferId == transferId { self.activeReceiveTransferId = nil }
                         }
                     }
                 } else {
@@ -505,7 +548,10 @@ class CrossivaServer: ObservableObject {
                         fileName:            fileName,
                         fileHandle:          fileHandle,
                         fileUrl:             fileUrl,
-                        accumulatedReceived: received
+                        accumulatedReceived: received,
+                        transferId:          transferId,
+                        commit:              commit,
+                        writeFailed:         writeFailed
                     )
                 }
             }
@@ -649,6 +695,10 @@ class CrossivaServer: ObservableObject {
             try? FileManager.default.removeItem(at: url)
             activeReceiveFileURL = nil
         }
+        if let id = activeReceiveTransferId {
+            TransferRuntime.inbound.cancelled(id)
+            activeReceiveTransferId = nil
+        }
 
         DispatchQueue.main.async {
             self.transferProgress = 0
@@ -658,20 +708,8 @@ class CrossivaServer: ObservableObject {
     }
 
     func cancelSend() {
-        for url in queuedAndroidFiles {
-            if url.path.contains("PendingDrops") {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
-        queuedAndroidFiles.removeAll()
-
-        if let currentURL = activeSendFileURL, currentURL.path.contains("PendingDrops") {
-            try? FileManager.default.removeItem(at: currentURL)
-        }
-        activeSendFileURL = nil
-
+        CrossivaTransfers.shared.cancelActiveOutbound()
         activeSendConnection?.cancel()
-        activeSendConnection = nil
         DispatchQueue.main.async {
             self.isSendingFile = false
             self.sendFileProgress = 0
@@ -679,465 +717,149 @@ class CrossivaServer: ObservableObject {
         }
     }
 
-    // MARK: - Outbound Sending (Mac -> Android) (Local BLE + TCP path)
+    // MARK: - Outbound Sending (Mac -> Android)
+    //
+    // Application code never orchestrates sends here. `sendFiles` and clipboard sync hand items to
+    // `PeerTransportCoordinator` (via `CrossivaTransfers`), which uses BLE only for control
+    // (ping / text_incoming / file_incoming / tcp_ready) and authenticated TCP v2 as the only data
+    // plane. `streamToAndroid` below is the coordinator's TCP v2 sender.
 
-    /// Send plain text to Android.
-    /// Payloads whose encrypted JSON fits in a single BLE notify (≤ 500 B) are sent inline.
-    /// Larger payloads are streamed over TCP using the same encrypted-chunk protocol as file
-    /// transfers, signalled with `text_incoming` so Android sets the clipboard instead of
-    /// saving to Downloads.
-    func sendTextToAndroid(_ text: String, completion: @escaping (Bool) -> Void = { _ in }) {
-        guard let peerID = PairingManager.shared.pairingId,
-              let capabilities = PeerCapabilityStore.shared.capabilities(for: peerID),
-              capabilities.supports("text"), Int64(text.utf8.count) <= capabilities.maxFrameSize,
-              TransferSecurityPolicy.standardChunkSize <= capabilities.maxChunkSize else {
-            lastError = "Your paired device does not support text transfer. Update Crossiva on both devices."
-            completion(false)
-            return
-        }
-        guard ClipboardManager.shared.syncFromMac else {
-            completion(false)
-            return
-        }
-        guard let hexKey = KeychainHelper.getEncryptionKey(),
-              let keyData = hexKey.hexToData() else {
-            completion(false)
-            return
-        }
-
-        queue.async { [weak self] in
-            guard let self else { completion(false); return }
-            guard let plainData = text.data(using: .utf8) else { completion(false); return }
-
-            // Encrypt the payload
-            let key = SymmetricKey(data: keyData)
-            let nonce = AES.GCM.Nonce()
-            guard let sealed = try? AES.GCM.seal(plainData, using: key, nonce: nonce) else {
-                completion(false)
-                return
-            }
-            let encryptedData = sealed.combined! // nonce(12) + ciphertext + tag(16)
-            let base64 = encryptedData.base64EncodedString()
-
-            // Authenticated BLE envelope carrying the encrypted text
-            let fields: [BleField: Data] = [.content: BleControlProtocol.utf8(base64)]
-
-            if BleControlProtocol.envelopeLength(fields) <= 500 {
-                // Fast path: fits in a single BLE notify
-                let pushed = WakeupReceiver.shared.push(.pushText, fields)
-                if pushed {
-                    completion(true)
-                } else {
-                    completion(false)
-                }
-            } else {
-                // Payload too large for BLE — stream raw UTF-8 bytes over TCP.
-                // Android's `text_incoming` handler reads the bytes and sets the clipboard
-                // instead of saving to Downloads (cf. file_incoming).
-                self.sendLargeTextViaTCP(text: text, completion: completion)
-            }
-        }
-    }
-
-    /// Streams [text] to Android over TCP using the same encrypted-chunk protocol as file
-    /// transfers. Sends a `text_incoming` BLE signal (instead of `file_incoming`) so Android
-    /// knows to push the received bytes to the system clipboard rather than save to Downloads.
-    private func sendLargeTextViaTCP(text: String, completion: @escaping (Bool) -> Void) {
-        guard WakeupReceiver.shared.hasAndroidSubscriber else {
-            completion(false)
-            return
-        }
-
-        guard let textData = text.data(using: .utf8) else {
-            completion(false)
-            return
-        }
-
-        // Write to a temp file so we can hand a FileHandle to the existing streaming path.
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("crossiva_text_\(UUID().uuidString).tmp")
-        do {
-            try textData.write(to: tmpURL)
-        } catch _ {
-            completion(false)
-            return
-        }
-
-        let fileSize = Int64(textData.count)
-        let androidTcpPort = 8766
-
-        // 1. Pre-ping Android to get a fresh IP and wake it from doze.
-        //    Clear lastPing FIRST — otherwise the wait loop below can match
-        //    a stale ping_ack from a previous transfer and exit immediately,
-        //    causing Mac to dial Android before it's actually awake.
-        DispatchQueue.main.sync { WakeupReceiver.shared.lastPing = nil }
-        WakeupReceiver.shared.push(.ping)
-
-        let pingDeadline = Date().addingTimeInterval(5.0)
-        while Date() < pingDeadline {
-            if let p = WakeupReceiver.shared.lastPing, p.payloadType == "ping_ack" { break }
-            usleep(50_000)
-        }
-
-        guard let androidIp = WakeupReceiver.shared.getFreshAndroidIp() else {
-            try? FileManager.default.removeItem(at: tmpURL)
-            completion(false)
-            return
-        }
-
-        // 2. Signal Android: text is incoming (clipboard, not a file download)
-        WakeupReceiver.shared.push(.textIncoming, [
-            .size: BleControlProtocol.i64(fileSize),
-            .port: BleControlProtocol.u16(androidTcpPort)
-        ])
-
-        // 3. Wait for tcp_ready ACK
-        let tcpDeadline = Date().addingTimeInterval(3.0)
-        while Date() < tcpDeadline {
-            if let ping = WakeupReceiver.shared.lastPing, ping.payloadType == "tcp_ready" { break }
-            usleep(50_000)
-        }
-
-        guard let fileHandle = try? FileHandle(forReadingFrom: tmpURL) else {
-            try? FileManager.default.removeItem(at: tmpURL)
-            completion(false)
-            return
-        }
-
-        // Reuse the existing encrypted-chunk TCP streaming path.
-        streamFileToAndroid(
-            fileHandle: fileHandle,
-            fileSize:   fileSize,
-            fileName:   "__clipsync_text__",  // sentinel; Android reads this, ignores name
-            ip:         androidIp,
-            port:       androidTcpPort,
-            purpose:    .clipboardText  // always encrypted, regardless of the Ultra Fast toggle
-        ) {
-            // Clean up temp file after send (success or failure)
-            try? FileManager.default.removeItem(at: tmpURL)
-            completion(true)
-        }
-    }
-
-    // MARK: - Share Extension Integration
-    // The Darwin notification listener and pending file draining are handled in CrossivaApp.swift (AppDelegate)
-    // to allow it to simultaneously open the Menu Bar popover so the user sees the transfer progress.
-
-    /// Send a file to the paired Android device via local Wi-Fi.
-    /// Flow: BLE Notify {type:"file_incoming"} → Android starts TCP server →
-    ///        Mac waits for BLE ACK → Mac streams file bytes over TCP.
+    /// Sends files to the paired phone through the transfer coordinator.
     func sendFiles(urls: [URL]) {
         let files = urls.filter { !$0.hasDirectoryPath }
         guard !files.isEmpty else { return }
-        guard let peerID = PairingManager.shared.pairingId,
-              let capabilities = PeerCapabilityStore.shared.capabilities(for: peerID),
-              capabilities.supports("file"),
-              TransferSecurityPolicy.outgoingChunkSize(for: .userFile(
-                ultraFastRequested: UserDefaults.standard.bool(forKey: "UltraFastTransfer"))) <= capabilities.maxChunkSize,
-              files.allSatisfy({ ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) <= Int(capabilities.maxFileSize) }),
-              files.allSatisfy({ ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) <= Int(TcpFrameProtocol.maxInMemoryTotalSize) || capabilities.supports("largeFile") }) else {
-            lastError = "This file type or size is not supported by the paired device."
-            return
-        }
-
-        DispatchQueue.main.async {
-            self.queuedAndroidFiles.append(contentsOf: files)
-            self.sendNextQueuedFileIfNeeded()
-        }
+        CrossivaTransfers.shared.sendFiles(files)
     }
 
-    private func sendNextQueuedFileIfNeeded() {
-        guard !isSendingFile, !queuedAndroidFiles.isEmpty else { return }
-
-        // Mark as sending synchronously so re-entrant calls don't pop multiple files at once.
-        self.isSendingFile = true
-
-        let next = queuedAndroidFiles.removeFirst()
-        sendFileToAndroid(url: next) { [weak self] in
-            // Clean up App Group share files after send
-            if next.path.contains("PendingDrops") {
-                try? FileManager.default.removeItem(at: next)
-            }
-
-            DispatchQueue.main.async {
-                self?.sendNextQueuedFileIfNeeded()
-            }
-        }
-    }
-
-    func sendFileToAndroid(url: URL) {
-        sendFiles(urls: [url])
-    }
-
-    private func sendFileToAndroid(url: URL, completion: @escaping () -> Void) {
-        guard ClipboardManager.shared.syncFromMac else {
-            DispatchQueue.main.async { self.isSendingFile = false }
-            completion()
-            return
-        }
-        guard WakeupReceiver.shared.hasAndroidSubscriber else {
-            DispatchQueue.main.async {
-                self.isSendingFile = false
-                self.lastError = "Android is not reachable. Open the Crossiva app on your phone."
-            }
-            completion()
-            return
-        }
-
-        DispatchQueue.main.async {
-            self.sendFileProgress = 0
-            self.transferSpeedString = ""
-            self.activeSendFileURL = url
-        }
-
-        queue.async { [weak self] in
-            guard let self else { return }
-
-            // Security-scoped URLs from fileImporter / drag-and-drop require this
-            // before the sandbox will permit reading the file.
-            let accessing = url.startAccessingSecurityScopedResource()
-
-            var fileName  = url.lastPathComponent
-
-            // Share Extension prepends a UUID and an underscore to avoid collisions.
-            // Strip it so the user and the Android device see the original file name.
-            let components = fileName.components(separatedBy: "_")
-            if components.count > 1, UUID(uuidString: components[0]) != nil {
-                // Re-join the rest in case originalName had underscores
-                fileName = components.dropFirst().joined(separator: "_")
-            }
-
-            let fileSize  = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-            DispatchQueue.main.async {
-                self.currentTransferFileName = fileName
-                self.transferTotalBytes = fileSize
-            }
-
-            guard let fileHandle = try? FileHandle(forReadingFrom: url) else {
-                if accessing { url.stopAccessingSecurityScopedResource() }
-                DispatchQueue.main.async {
-                    self.isSendingFile = false
-                    self.currentTransferFileName = nil
-                    self.lastError = "Could not read file. Try moving it to Downloads first."
-                    completion()
-                }
-                return
-            }
-
-            // Stop the scope once the handle is open — the kernel file descriptor
-            // keeps the file accessible for the lifetime of the handle.
-            if accessing { url.stopAccessingSecurityScopedResource() }
-
-            let androidTcpPort = 8766
-
-            // 1. Pre-ping Android to get a fresh IP and wake it from doze.
-            //    Android responds with a "ping_ack" wakeup ping containing its current IP.
-            //    Clear lastPing FIRST — otherwise the wait loop below can match
-            //    a stale ping_ack from a previous transfer and exit immediately,
-            //    causing Mac to dial Android before it's actually awake.
-            DispatchQueue.main.sync { WakeupReceiver.shared.lastPing = nil }
-            WakeupReceiver.shared.push(.ping)
-
-            // Wait up to 5s for ping_ack. 3s was too tight for dozing Android
-            // whose BLE stack can take 2-4s to fully process the wakeup.
-            let pingDeadline = Date().addingTimeInterval(5.0)
-            while Date() < pingDeadline {
-                if let p = WakeupReceiver.shared.lastPing, p.payloadType == "ping_ack" { break }
-                usleep(50_000)
-            }
-
-            guard let androidIp = WakeupReceiver.shared.getFreshAndroidIp() else {
-                fileHandle.closeFile()
-                DispatchQueue.main.async {
-                    self.isSendingFile = false
-                    self.currentTransferFileName = nil
-                    self.transferSpeedString = ""
-                    self.lastError = "Could not reach Android. Make sure both devices are on the same Wi-Fi."
-                    completion()
-                }
-                return
-            }
-
-            // 2. BLE Notify: tell Android a file is incoming (now Android starts TCP server)
-            WakeupReceiver.shared.push(.fileIncoming, [
-                .fileName: BleControlProtocol.utf8(fileName),
-                .size: BleControlProtocol.i64(fileSize),
-                .port: BleControlProtocol.u16(androidTcpPort)
-            ])
-
-            // 3. Wait for tcp_ready ACK (Android confirms its TCP server is up)
-            let tcpDeadline = Date().addingTimeInterval(3.0)
-            while Date() < tcpDeadline {
-                if let ping = WakeupReceiver.shared.lastPing, ping.payloadType == "tcp_ready" { break }
-                usleep(50_000)
-            }
-
-            // 4. Dial Android's TCP server and stream
-            self.streamFileToAndroid(
-                fileHandle: fileHandle,
-                fileSize:   fileSize,
-                fileName:   fileName,
-                ip:         androidIp,
-                port:       androidTcpPort,
-                purpose:    .userFile(ultraFastRequested: UserDefaults.standard.bool(forKey: "UltraFastTransfer")),
-                completion: completion
-            )
-        }
-    }
+    func sendFileToAndroid(url: URL) { sendFiles(urls: [url]) }
 
     /// Alias kept for backwards compatibility with MenuBarView and other callers.
-    func sendFile(url: URL) {
-        sendFiles(urls: [url])
+    func sendFile(url: URL) { sendFiles(urls: [url]) }
+
+    /// Plaintext source for one authenticated transfer: a file on disk or bytes held in memory
+    /// (clipboard text/OTP/images are never written to disk for sending).
+    nonisolated final class ChunkSource: @unchecked Sendable {
+        private let handle: FileHandle?
+        private var data: Data
+        private var offset = 0
+        init(handle: FileHandle) { self.handle = handle; self.data = Data() }
+        init(data: Data) { self.handle = nil; self.data = data }
+        func read(upToCount count: Int) -> Data {
+            if let handle { return (try? handle.read(upToCount: count)) ?? Data() }
+            let end = min(offset + count, data.count)
+            defer { offset = end }
+            return data.subdata(in: offset..<end)
+        }
+        func close() { handle?.closeFile(); data = Data() }
     }
 
-    // MARK: - TCP stream to Android (streaming — no full RAM load)
+    enum StreamError: Error { case encryptionFailed, sourceSizeMismatch, connectTimeout, cancelled, transport(NWError) }
 
-    private func streamFileToAndroid(
-        fileHandle: FileHandle,
-        fileSize:   Int64,
-        fileName:   String,
-        ip:         String,
-        port:       Int,
-        purpose:    OutgoingPayloadPurpose,
-        completion: @escaping () -> Void
-    ) {
-        guard let hexKey = KeychainHelper.getEncryptionKey(),
-              let keyData = hexKey.hexToData() else {
-            fileHandle.closeFile()
-            DispatchQueue.main.async {
-                self.isSendingFile = false
-                self.currentTransferFileName = nil
-                self.transferSpeedString = ""
-                completion()
-            }
-            return
+    /// One authenticated TCP v2 transfer to the phone's per-transfer listener. `onPayloadStarted`
+    /// runs once the connection is ready and immediately before the authenticated header (and
+    /// any payload byte) is written; it may throw to abort. `completion` is called exactly once.
+    func streamToAndroid(source: ChunkSource, totalSize: Int64, typeCode: UInt8, fileName: String?, chunkSize: Int,
+                         ip: String, port: Int, onPayloadStarted: @escaping () throws -> Void,
+                         onProgress: @escaping (Int64) -> Void, completion: @escaping (Error?) -> Void) {
+        let once = CompletionOnce(completion)
+        guard let hexKey = KeychainHelper.getEncryptionKey(), let keyData = hexKey.hexToData(),
+              let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else {
+            source.close(); once.call(StreamError.encryptionFailed); return
         }
-
         let key = SymmetricKey(data: keyData)
-        // v2 authenticated header. Every purpose uses an encrypted frame; Ultra Fast only selects
-        // a larger chunk size. totalSize is the plaintext byte count, independent of chunking.
-        let header = TcpFrameHeader(
-            type:        TransferSecurityPolicy.outgoingTypeCode(for: purpose),
-            direction:   .macToAndroid,
-            totalSize:   fileSize,
-            chunkSize:   TransferSecurityPolicy.outgoingChunkSize(for: purpose),
-            timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
-            sessionId:   TcpFrameProtocol.newSessionId(),
-            fileName:    purpose == .clipboardText ? Data() : Data(fileName.utf8)
-        )
+        let header = TcpFrameHeader(type: typeCode, direction: .macToAndroid, totalSize: totalSize, chunkSize: chunkSize,
+                                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                    sessionId: TcpFrameProtocol.newSessionId(), fileName: Data((fileName ?? "").utf8))
         guard let headerBytes = try? TcpFrameProtocol.encodeHeader(header, authKey: TcpFrameProtocol.authKey(rootKey: key)) else {
-            fileHandle.closeFile()
-            DispatchQueue.main.async {
-                self.isSendingFile = false
-                self.currentTransferFileName = nil
-                self.transferSpeedString = ""
-                self.lastError = "Transfer failed: could not build transfer header."
-                completion()
-            }
-            return
+            source.close(); once.call(StreamError.encryptionFailed); return
         }
 
-        let host       = NWEndpoint.Host(ip)
-        let nwPort     = NWEndpoint.Port(rawValue: UInt16(port))!
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
-        let outgoingParams = NWParameters(tls: nil, tcp: tcpOptions)
-        let connection = NWConnection(host: host, port: nwPort, using: outgoingParams)
+        let connection = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: NWParameters(tls: nil, tcp: tcpOptions))
         activeSendConnection = connection
+        let finish: (Error?) -> Void = { [weak self] error in
+            source.close()
+            connection.cancel()
+            DispatchQueue.main.async {
+                if self?.activeSendConnection === connection { self?.activeSendConnection = nil }
+                self?.isSendingFile = false
+                self?.sendFileProgress = error == nil ? 1.0 : 0.0
+                self?.currentTransferFileName = nil
+                self?.transferSpeedString = ""
+            }
+            once.call(error)
+        }
+        DispatchQueue.main.async {
+            self.isSendingFile = true
+            self.sendFileProgress = 0
+            self.transferTotalBytes = totalSize
+            self.currentTransferFileName = typeCode == TransferTypeCode.file ? fileName : nil
+        }
 
-        let startTime  = Date()
-
+        let startTime = Date()
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
-
-                // Send the authenticated header first, then stream chunks
+                do { try onPayloadStarted() } catch { finish(error); return }
                 connection.send(content: headerBytes, completion: .contentProcessed { [weak self] error in
                     guard let self else { return }
-                    if let error {
-                        fileHandle.closeFile()
-                        self.finishAndroidFileSend(connection: connection, fileName: fileName, error: error, completion: completion)
-                        return
-                    }
-                    // Kick off recursive encrypted chunk streaming
-                    self.sendNextChunk(
-                        connection:  connection,
-                        fileHandle:  fileHandle,
-                        fileName:    fileName,
-                        key:         key,
-                        header:      header,
-                        index:       0,
-                        totalSent:   0,
-                        startTime:   startTime,
-                        completion:  completion
-                    )
+                    if let error { finish(StreamError.transport(error)); return }
+                    self.sendNextChunk(connection: connection, source: source, key: key, header: header, index: 0,
+                                       totalSent: 0, startTime: startTime, onProgress: onProgress, finish: finish)
                 })
-
-            case .failed(let err):
-                fileHandle.closeFile()
-                DispatchQueue.main.async {
-                    self.isSendingFile = false
-                    self.currentTransferFileName = nil
-                    self.transferSpeedString = ""
-                    self.lastError = "Transfer failed: \(err.localizedDescription)"
-                    completion()
-                }
-                connection.cancel()
-            default: break
+            case .failed(let error):
+                finish(StreamError.transport(error))
+            case .cancelled:
+                finish(StreamError.cancelled)
+            default:
+                break
             }
         }
         connection.start(queue: queue)
+        // Connect timeout only: a large transfer that is already streaming is never cut off.
+        queue.asyncAfter(deadline: .now() + 10) {
+            if connection.state != .ready && !once.called { finish(StreamError.connectTimeout) }
+        }
+    }
 
-        // Safety timeout — 5 min for large files
-        queue.asyncAfter(deadline: .now() + 300) {
-            connection.cancel()
+    /// Cancels the in-flight Mac → phone TCP connection (used by coordinator cancellation).
+    func cancelActiveSend() {
+        activeSendConnection?.cancel()
+    }
+
+    private final class CompletionOnce: @unchecked Sendable {
+        private let lock = NSLock(); private var done = false; private let body: (Error?) -> Void
+        init(_ body: @escaping (Error?) -> Void) { self.body = body }
+        var called: Bool { lock.lock(); defer { lock.unlock() }; return done }
+        func call(_ error: Error?) {
+            lock.lock(); let first = !done; done = true; lock.unlock()
+            if first { body(error) }
         }
     }
 
     /// Reads chunk `index` (exactly the length the header implies), seals it with AAD bound to
-    /// the session, and sends it. Recurses until all `header.totalSize` bytes are sent.
-    /// If the source turns out shorter or longer than declared, the transfer fails before the
-    /// final chunk is sent, so the receiver never completes with a wrong file.
-    private func sendNextChunk(
-        connection: NWConnection,
-        fileHandle: FileHandle,
-        fileName:   String,
-        key:        SymmetricKey,
-        header:     TcpFrameHeader,
-        index:      UInt32,
-        totalSent:  Int64,
-        startTime:  Date,
-        completion: @escaping () -> Void
-    ) {
+    /// the session, and sends it. If the source is shorter or longer than declared, the transfer
+    /// fails before its final chunk, so the receiver never completes with a wrong file.
+    private func sendNextChunk(connection: NWConnection, source: ChunkSource, key: SymmetricKey, header: TcpFrameHeader,
+                               index: UInt32, totalSent: Int64, startTime: Date,
+                               onProgress: @escaping (Int64) -> Void, finish: @escaping (Error?) -> Void) {
         let fileSize = header.totalSize
-
-        func sourceHasMoreBytes() -> Bool {
-            !((try? fileHandle.read(upToCount: 1)) ?? Data()).isEmpty
-        }
+        func sourceHasMoreBytes() -> Bool { !source.read(upToCount: 1).isEmpty }
 
         guard let expectedLength = TcpFrameProtocol.plainLength(header, index: index) else {
-            // Every declared byte has been sent (or the transfer is empty).
-            let error: Error? = (index == 0 && sourceHasMoreBytes()) ? CrossivaServerError.sourceSizeMismatch : nil
-            fileHandle.closeFile()
-            finishAndroidFileSend(connection: connection, fileName: fileName, error: error, completion: completion)
+            finish((index == 0 && sourceHasMoreBytes()) ? StreamError.sourceSizeMismatch : nil)
             return
         }
-
-        let rawChunk = (try? fileHandle.read(upToCount: expectedLength)) ?? Data()
+        let rawChunk = source.read(upToCount: expectedLength)
         let isLast = Int64(index) + 1 == TcpFrameProtocol.chunkCount(header)
         guard rawChunk.count == expectedLength, !(isLast && sourceHasMoreBytes()) else {
-            fileHandle.closeFile()
-            finishAndroidFileSend(connection: connection, fileName: fileName, error: CrossivaServerError.sourceSizeMismatch, completion: completion)
-            return
+            finish(StreamError.sourceSizeMismatch); return
         }
-
         guard let packet = try? TcpFrameProtocol.sealChunk(rawChunk, key: key, header: header, index: index) else {
-            fileHandle.closeFile()
-            finishAndroidFileSend(connection: connection, fileName: fileName, error: CrossivaServerError.encryptionFailed, completion: completion)
-            return
+            finish(StreamError.encryptionFailed); return
         }
-
         let newTotalSent = totalSent + Int64(rawChunk.count)
         let elapsed = max(Date().timeIntervalSince(startTime), 0.001)
         let mbps = Double(newTotalSent) / elapsed / 1_048_576.0
@@ -1145,65 +867,13 @@ class CrossivaServer: ObservableObject {
             self.sendFileProgress = Double(newTotalSent) / Double(max(fileSize, 1))
             self.transferSpeedString = mbps > 0.01 ? String(format: "%.1f MB/s", mbps) : ""
         }
-
         connection.send(content: packet, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
-            if let error {
-                fileHandle.closeFile()
-                self.finishAndroidFileSend(connection: connection, fileName: fileName, error: error, completion: completion)
-                return
-            }
-            // Send next chunk — recurse
-            self.sendNextChunk(
-                connection: connection,
-                fileHandle: fileHandle,
-                fileName:   fileName,
-                key:        key,
-                header:     header,
-                index:      index + 1,
-                totalSent:  newTotalSent,
-                startTime:  startTime,
-                completion: completion
-            )
+            if let error { finish(StreamError.transport(error)); return }
+            onProgress(newTotalSent)
+            self.sendNextChunk(connection: connection, source: source, key: key, header: header, index: index + 1,
+                               totalSent: newTotalSent, startTime: startTime, onProgress: onProgress, finish: finish)
         })
-    }
-
-    private func finishAndroidFileSend(connection: NWConnection, fileName: String, error: Error?, completion: @escaping () -> Void) {
-        let sentFileURL = activeSendFileURL
-        if let currentURL = activeSendFileURL, currentURL.path.contains("PendingDrops") {
-            try? FileManager.default.removeItem(at: currentURL)
-        }
-        activeSendFileURL = nil
-
-        if let error {
-        } else {
-        }
-
-        DispatchQueue.main.async {
-            if let error {
-                self.lastError = "Transfer error: \(error.localizedDescription)"
-            } else {
-                let isImg = fileName.lowercased().hasSuffix(".png") || fileName.lowercased().hasSuffix(".jpg") || fileName.lowercased().hasSuffix(".jpeg")
-                let deviceName = PairingManager.shared.pairedDeviceName
-                let newItem = ClipboardItem(
-                    content: fileName,
-                    timestamp: Date(),
-                    deviceName: deviceName,
-                    direction: .sent,
-                    isImage: isImg,
-                    isFile: true,
-                    filePath: sentFileURL?.path
-                )
-                ClipboardManager.shared.history.insert(newItem, at: 0)
-            }
-            self.isSendingFile = false
-            self.sendFileProgress = error == nil ? 1.0 : 0.0
-            self.currentTransferFileName = nil
-            self.transferSpeedString = ""
-            UserDefaults.standard.set(false, forKey: "UltraFastTransfer")
-            completion()
-        }
-        connection.cancel()
     }
 
     // MARK: - File Receive (unchanged)
@@ -1235,20 +905,6 @@ class CrossivaServer: ObservableObject {
                 return
             }
             completion(data)
-        }
-    }
-}
-
-private enum CrossivaServerError: LocalizedError {
-    case encryptionFailed
-    case sourceSizeMismatch
-
-    var errorDescription: String? {
-        switch self {
-        case .encryptionFailed:
-            return "Could not encrypt file chunk"
-        case .sourceSizeMismatch:
-            return "File size changed during transfer"
         }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum TrustPhase: String, Codable, CaseIterable {
+nonisolated enum TrustPhase: String, Codable, CaseIterable {
     case unpaired, discoverable, pairingRequested, qrPresented, proofVerified, trusted
     case localSetupPending, localReady, backgroundReady, revoked
 

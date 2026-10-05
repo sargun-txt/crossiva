@@ -67,6 +67,7 @@ class PairingManager: ObservableObject {
         trustPhase = phase
         isPaired = phase.isTrusted
         isSetupComplete = phase.isLocalReady
+        CrossivaTransfers.shared.onTrustChanged(phase, pairingID: pairingId)
     }
 
     @discardableResult

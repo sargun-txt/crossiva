@@ -1,0 +1,728 @@
+{
+  "version": 1,
+  "description": "Crossiva transfer lifecycle and coordinator policy. Asserted by Kotlin and Swift tests; metadata only, no payload or key material.",
+  "states": [
+    "queued",
+    "validating",
+    "wakingPeer",
+    "connecting",
+    "authenticating",
+    "negotiating",
+    "sending",
+    "receiving",
+    "verifying",
+    "committing",
+    "completed",
+    "failed",
+    "cancelled"
+  ],
+  "terminal": [
+    "completed",
+    "failed",
+    "cancelled"
+  ],
+  "initialOutbound": "queued",
+  "initialInbound": "receiving",
+  "transitions": {
+    "queued": [
+      "validating",
+      "failed",
+      "cancelled"
+    ],
+    "validating": [
+      "connecting",
+      "failed",
+      "cancelled"
+    ],
+    "wakingPeer": [
+      "connecting",
+      "failed",
+      "cancelled"
+    ],
+    "connecting": [
+      "wakingPeer",
+      "authenticating",
+      "negotiating",
+      "failed",
+      "cancelled"
+    ],
+    "authenticating": [
+      "negotiating",
+      "connecting",
+      "failed",
+      "cancelled"
+    ],
+    "negotiating": [
+      "sending",
+      "failed",
+      "cancelled"
+    ],
+    "sending": [
+      "verifying",
+      "connecting",
+      "failed",
+      "cancelled"
+    ],
+    "receiving": [
+      "verifying",
+      "failed",
+      "cancelled"
+    ],
+    "verifying": [
+      "committing",
+      "completed",
+      "failed",
+      "cancelled"
+    ],
+    "committing": [
+      "completed",
+      "failed"
+    ],
+    "completed": [],
+    "failed": [],
+    "cancelled": []
+  },
+  "retryEdges": [
+    [
+      "authenticating",
+      "connecting"
+    ],
+    [
+      "sending",
+      "connecting"
+    ]
+  ],
+  "illegalExamples": [
+    [
+      "completed",
+      "sending"
+    ],
+    [
+      "failed",
+      "verifying"
+    ],
+    [
+      "cancelled",
+      "completed"
+    ],
+    [
+      "committing",
+      "cancelled"
+    ],
+    [
+      "queued",
+      "sending"
+    ],
+    [
+      "receiving",
+      "sending"
+    ],
+    [
+      "completed",
+      "failed"
+    ]
+  ],
+  "failures": {
+    "peer_untrusted": {
+      "retryable": false
+    },
+    "peer_revoked": {
+      "retryable": false
+    },
+    "key_unavailable": {
+      "retryable": false
+    },
+    "policy_blocked": {
+      "retryable": false
+    },
+    "not_negotiated": {
+      "retryable": true
+    },
+    "capability_unsupported": {
+      "retryable": false
+    },
+    "payload_too_large": {
+      "retryable": false
+    },
+    "peer_unreachable": {
+      "retryable": true
+    },
+    "wake_failed": {
+      "retryable": true
+    },
+    "connection_timeout": {
+      "retryable": true
+    },
+    "transient_disconnect": {
+      "retryable": true
+    },
+    "authentication_failed": {
+      "retryable": false
+    },
+    "protocol_incompatible": {
+      "retryable": false
+    },
+    "replay_rejected": {
+      "retryable": false
+    },
+    "integrity_failed": {
+      "retryable": false
+    },
+    "io_failed": {
+      "retryable": false
+    },
+    "cancelled": {
+      "retryable": false
+    },
+    "interrupted": {
+      "retryable": false
+    },
+    "unknown": {
+      "retryable": false
+    }
+  },
+  "retryPolicy": {
+    "maxAttempts": 3,
+    "baseBackoffMs": 500,
+    "backoffMultiplier": 2,
+    "maxBackoffMs": 4000,
+    "backoffScheduleMs": [
+      500,
+      1000
+    ],
+    "wakeWaitMs": 15000,
+    "endpointPollMs": 750,
+    "dedupeWindowMs": 1500
+  },
+  "dataPlaneTransports": [
+    "tcpV2"
+  ],
+  "controlPlaneTransports": [
+    "bleControl",
+    "cloudWake"
+  ],
+  "forbiddenDataPlane": [
+    "bleControl",
+    "cloudWake",
+    "firestore",
+    "fcm",
+    "plaintextTcp",
+    "unauthenticatedTcp"
+  ],
+  "inMemoryTotalLimit": 134217728,
+  "kinds": {
+    "text": {
+      "capabilities": [
+        "text"
+      ],
+      "limit": "maxFrameSize"
+    },
+    "otp": {
+      "capabilities": [
+        "otp",
+        "text"
+      ],
+      "limit": "maxFrameSize"
+    },
+    "image": {
+      "capabilities": [
+        "image"
+      ],
+      "limit": "maxFrameSize"
+    },
+    "file": {
+      "capabilities": [
+        "file"
+      ],
+      "limit": "maxFileSize",
+      "largeCapabilities": [
+        "largeFile"
+      ]
+    }
+  },
+  "baselineCapabilities": {
+    "transports": [
+      "bleControl",
+      "cloudWake",
+      "tcpV2"
+    ],
+    "contentTypes": [
+      "file",
+      "image",
+      "largeFile",
+      "otp",
+      "text"
+    ],
+    "features": [
+      "backgroundWake",
+      "clipboardHistory",
+      "semanticOtp",
+      "transferReceipts"
+    ],
+    "maxFrameSize": 134217728,
+    "maxChunkSize": 4194304,
+    "maxFileSize": 68719476736,
+    "maxConcurrentTransfers": 1
+  },
+  "gateCases": [
+    {
+      "name": "text ok",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 12,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "otp ok backgroundReady",
+      "phase": "backgroundReady",
+      "caps": "baseline",
+      "kind": "otp",
+      "size": 6,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "image ok",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "image",
+      "size": 2048,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "file ok",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "file",
+      "size": 1048576,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "large file ok",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "file",
+      "size": 268435456,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "trusted but not ready may renegotiate",
+      "phase": "trusted",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "revoked",
+      "phase": "revoked",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "peer_revoked"
+    },
+    {
+      "name": "unpaired",
+      "phase": "unpaired",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "peer_untrusted"
+    },
+    {
+      "name": "proof only",
+      "phase": "proofVerified",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "peer_untrusted"
+    },
+    {
+      "name": "qr presented",
+      "phase": "qrPresented",
+      "caps": "baseline",
+      "kind": "file",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "peer_untrusted"
+    },
+    {
+      "name": "missing key",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": false,
+      "policy": true,
+      "expect": "key_unavailable"
+    },
+    {
+      "name": "policy blocked",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": false,
+      "expect": "policy_blocked"
+    },
+    {
+      "name": "not negotiated",
+      "phase": "localReady",
+      "caps": null,
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "not_negotiated"
+    },
+    {
+      "name": "text-only peer rejects file",
+      "phase": "localReady",
+      "caps": "textOnly",
+      "kind": "file",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "capability_unsupported"
+    },
+    {
+      "name": "text-only peer rejects otp",
+      "phase": "localReady",
+      "caps": "textOnly",
+      "kind": "otp",
+      "size": 6,
+      "key": true,
+      "policy": true,
+      "expect": "capability_unsupported"
+    },
+    {
+      "name": "text-only peer rejects image",
+      "phase": "localReady",
+      "caps": "textOnly",
+      "kind": "image",
+      "size": 6,
+      "key": true,
+      "policy": true,
+      "expect": "capability_unsupported"
+    },
+    {
+      "name": "no large file capability",
+      "phase": "localReady",
+      "caps": "noLargeFile",
+      "kind": "file",
+      "size": 268435456,
+      "key": true,
+      "policy": true,
+      "expect": "capability_unsupported"
+    },
+    {
+      "name": "small file without large capability",
+      "phase": "localReady",
+      "caps": "noLargeFile",
+      "kind": "file",
+      "size": 1024,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "text over frame limit",
+      "phase": "localReady",
+      "caps": "textOnly",
+      "kind": "text",
+      "size": 1025,
+      "key": true,
+      "policy": true,
+      "expect": "payload_too_large"
+    },
+    {
+      "name": "text at frame limit",
+      "phase": "localReady",
+      "caps": "textOnly",
+      "kind": "text",
+      "size": 1024,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    },
+    {
+      "name": "large file needs largeFile capability",
+      "phase": "localReady",
+      "caps": "noLargeFile",
+      "kind": "file",
+      "size": 134217729,
+      "key": true,
+      "policy": true,
+      "expect": "capability_unsupported"
+    },
+    {
+      "name": "negative size",
+      "phase": "localReady",
+      "caps": "baseline",
+      "kind": "file",
+      "size": -1,
+      "key": true,
+      "policy": true,
+      "expect": "payload_too_large"
+    },
+    {
+      "name": "no tcp transport",
+      "phase": "localReady",
+      "caps": "noTcp",
+      "kind": "text",
+      "size": 1,
+      "key": true,
+      "policy": true,
+      "expect": "protocol_incompatible"
+    },
+    {
+      "name": "revocation beats missing key",
+      "phase": "revoked",
+      "caps": null,
+      "kind": "text",
+      "size": 1,
+      "key": false,
+      "policy": false,
+      "expect": "peer_revoked"
+    },
+    {
+      "name": "file over negotiated file limit",
+      "phase": "localReady",
+      "caps": "smallFiles",
+      "kind": "file",
+      "size": 1048577,
+      "key": true,
+      "policy": true,
+      "expect": "payload_too_large"
+    },
+    {
+      "name": "file at negotiated file limit",
+      "phase": "localReady",
+      "caps": "smallFiles",
+      "kind": "file",
+      "size": 1048576,
+      "key": true,
+      "policy": true,
+      "expect": "ok"
+    }
+  ],
+  "capabilitySets": {
+    "baseline": "baselineCapabilities",
+    "textOnly": {
+      "transports": [
+        "bleControl",
+        "tcpV2"
+      ],
+      "contentTypes": [
+        "text"
+      ],
+      "features": [],
+      "maxFrameSize": 1024,
+      "maxChunkSize": 1048576,
+      "maxFileSize": 1024,
+      "maxConcurrentTransfers": 1
+    },
+    "noLargeFile": {
+      "transports": [
+        "bleControl",
+        "tcpV2"
+      ],
+      "contentTypes": [
+        "file",
+        "image",
+        "otp",
+        "text"
+      ],
+      "features": [],
+      "maxFrameSize": 134217728,
+      "maxChunkSize": 1048576,
+      "maxFileSize": 134217728,
+      "maxConcurrentTransfers": 1
+    },
+    "noTcp": {
+      "transports": [
+        "bleControl"
+      ],
+      "contentTypes": [
+        "text"
+      ],
+      "features": [],
+      "maxFrameSize": 1024,
+      "maxChunkSize": 1048576,
+      "maxFileSize": 1024,
+      "maxConcurrentTransfers": 1
+    },
+    "smallFiles": {
+      "transports": [
+        "bleControl",
+        "tcpV2"
+      ],
+      "contentTypes": [
+        "file",
+        "largeFile",
+        "text"
+      ],
+      "features": [],
+      "maxFrameSize": 1024,
+      "maxChunkSize": 1048576,
+      "maxFileSize": 1048576,
+      "maxConcurrentTransfers": 1
+    }
+  },
+  "wakeCases": [
+    {
+      "name": "backgroundReady hybrid negotiated wake",
+      "phase": "backgroundReady",
+      "hybrid": true,
+      "caps": "baseline",
+      "expect": true
+    },
+    {
+      "name": "backgroundReady hybrid caps unknown after restart",
+      "phase": "backgroundReady",
+      "hybrid": true,
+      "caps": null,
+      "expect": true
+    },
+    {
+      "name": "localReady cannot wake",
+      "phase": "localReady",
+      "hybrid": true,
+      "caps": "baseline",
+      "expect": false
+    },
+    {
+      "name": "local mode never wakes",
+      "phase": "backgroundReady",
+      "hybrid": false,
+      "caps": "baseline",
+      "expect": false
+    },
+    {
+      "name": "peer without wake features",
+      "phase": "backgroundReady",
+      "hybrid": true,
+      "caps": "textOnly",
+      "expect": false
+    },
+    {
+      "name": "revoked never wakes",
+      "phase": "revoked",
+      "hybrid": true,
+      "caps": "baseline",
+      "expect": false
+    }
+  ],
+  "chunkSelection": [
+    {
+      "kind": "text",
+      "size": 10,
+      "maxChunkSize": 4194304,
+      "preferFast": false,
+      "expect": 1048576
+    },
+    {
+      "kind": "text",
+      "size": 60000000,
+      "maxChunkSize": 4194304,
+      "preferFast": true,
+      "expect": 1048576
+    },
+    {
+      "kind": "otp",
+      "size": 6,
+      "maxChunkSize": 4194304,
+      "preferFast": true,
+      "expect": 1048576
+    },
+    {
+      "kind": "image",
+      "size": 52428800,
+      "maxChunkSize": 4194304,
+      "preferFast": true,
+      "expect": 1048576
+    },
+    {
+      "kind": "file",
+      "size": 10485760,
+      "maxChunkSize": 4194304,
+      "preferFast": false,
+      "expect": 1048576
+    },
+    {
+      "kind": "file",
+      "size": 10485760,
+      "maxChunkSize": 4194304,
+      "preferFast": true,
+      "expect": 4194304
+    },
+    {
+      "kind": "file",
+      "size": 52428800,
+      "maxChunkSize": 4194304,
+      "preferFast": false,
+      "expect": 4194304
+    },
+    {
+      "kind": "file",
+      "size": 52428800,
+      "maxChunkSize": 1048576,
+      "preferFast": true,
+      "expect": 1048576
+    },
+    {
+      "kind": "file",
+      "size": 52428800,
+      "maxChunkSize": 2097152,
+      "preferFast": false,
+      "expect": 1048576
+    }
+  ],
+  "largeTransferThreshold": 52428800,
+  "standardChunkSize": 1048576,
+  "fastChunkSize": 4194304,
+  "frameErrorMapping": {
+    "legacyProtocol": "protocol_incompatible",
+    "badMagic": "protocol_incompatible",
+    "malformedHeader": "protocol_incompatible",
+    "unsupportedVersion": "protocol_incompatible",
+    "unknownType": "protocol_incompatible",
+    "badReserved": "protocol_incompatible",
+    "invalidTotalSize": "protocol_incompatible",
+    "invalidChunkSize": "protocol_incompatible",
+    "invalidNameLength": "protocol_incompatible",
+    "invalidSessionId": "protocol_incompatible",
+    "invalidControlFrame": "protocol_incompatible",
+    "badMac": "authentication_failed",
+    "wrongDirection": "authentication_failed",
+    "staleTimestamp": "authentication_failed",
+    "badKey": "authentication_failed",
+    "wrongSetupSession": "authentication_failed",
+    "replayed": "replay_rejected",
+    "chunkLengthMismatch": "integrity_failed",
+    "chunkIndexOutOfRange": "integrity_failed",
+    "chunkAuthenticationFailed": "integrity_failed",
+    "sourceSizeMismatch": "integrity_failed",
+    "incomplete": "interrupted"
+  }
+}

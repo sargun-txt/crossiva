@@ -221,9 +221,9 @@ class EmailOTPListenerService : NotificationListenerService() {
 
                     // Write to the Android clipboard so the user can paste immediately if needed.
                     ClipboardGhostActivity.copyToClipboard(this, otpCode)
-                    // Push directly via TCP/BLE (local route) — works even in local-only mode.
+                    // Send through the transfer coordinator (authenticated TCP v2) — works in local-only mode.
                     // This bypasses the ghost-activity deduplication that can silently drop the sync.
-                    LocalSyncManager.onClipboardContent(this, otpCode)
+                    LocalSyncManager.onOtpDetected(this, otpCode)
                     // Also push via Firestore for cloud/hybrid route.
                     OTPNotificationService.notifyOTPDetected(this, otpCode)
 

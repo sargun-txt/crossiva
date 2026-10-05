@@ -100,3 +100,44 @@ test("all regional Auth backends route Android through Canada", () => {
       {token: "token", projectId: "crossiva-dev-ca"});
   }
 });
+
+const {isValidWakeRequest, peerWakeMessage} = require("../routing");
+const wake = (overrides = {}) => ({
+  pairingId: "P", sourceUid: "A", reason: "transfer", timestamp: {},
+  ...overrides,
+});
+
+test("wake requests are content-free control documents", () => {
+  assert.equal(isValidWakeRequest(wake()), true);
+  const contentFields =
+      ["content", "text", "otp", "encryptedOTP", "payload", "fileName", "size"];
+  for (const field of contentFields) {
+    assert.equal(isValidWakeRequest(wake({[field]: "x"})), false, field);
+  }
+  assert.equal(isValidWakeRequest(wake({reason: "clipboard"})), false);
+  assert.equal(isValidWakeRequest(wake({pairingId: ""})), false);
+  assert.equal(isValidWakeRequest(wake({sourceUid: 7})), false);
+  assert.equal(isValidWakeRequest(wake({pairingId: "x".repeat(129)})), false);
+  assert.equal(isValidWakeRequest(null), false);
+  const {timestamp, ...missing} = wake();
+  assert.equal(isValidWakeRequest(missing), false);
+});
+
+test("wake requests route only between members of a complete v2 pairing", () => {
+  assert.equal(resolveWakeupTarget(wake(), pairing(), "P"), "M");
+  assert.equal(resolveWakeupTarget(wake({sourceUid: "S"}), pairing(), "P"), null);
+  assert.equal(resolveWakeupTarget(wake(), pairing({members: ["A"]}), "P"), null);
+});
+
+test("peer wake push carries no content, pairing or identity", () => {
+  const message = peerWakeMessage("tok");
+  assert.deepEqual(message.data, {type: "peer_wake"});
+  assert.equal(message.token, "tok");
+  assert.deepEqual(Object.keys(message).sort(), ["android", "apns", "data", "token"]);
+  assert.deepEqual(message.apns, {payload: {aps: {"content-available": 1}}});
+  assert.deepEqual(message.android, {priority: "high"});
+  const serialized = JSON.stringify({...message, apns: undefined});
+  for (const forbidden of ["pairingId", "uid", "content", "otp", "clipboard"]) {
+    assert.equal(serialized.toLowerCase().includes(forbidden.toLowerCase()), false, forbidden);
+  }
+});

@@ -38,7 +38,7 @@ A v1/plaintext claim, mandatory mismatch, unknown required capability, malformed
 
 ## Cache invalidation
 
-Negotiated state is memory-only security state, bound to peer identity and replaced only by a fresh authenticated setup exchange. It is cleared on new pairing and revocation. Process restart, app update, schema/protocol change, and peer change therefore require renegotiation. Cached data is never accepted as proof of trust or used to complete setup.
+Negotiated state is memory-only security state, bound to peer identity and replaced only by a fresh authenticated setup exchange. It is cleared on new pairing and revocation. Process restart, app update, schema/protocol change, and peer change therefore require renegotiation. Cached data is never accepted as proof of trust or used to complete setup. After a restart, the transfer coordinator renegotiates through this same authenticated exchange before any payload (see `CROSSIVA_TRANSPORT_ARCHITECTURE.md` §4).
 
 ## Readiness, UI, and transfer gates
 

@@ -199,13 +199,54 @@ object CrossivaSender {
         connectMs:   Int,
         source:      () -> java.io.InputStream,
         onProgress:  (Float, String) -> Unit = { _, _ -> }
+    ) = streamFrame(ip, port, type, fileName, totalSize, profile.chunkSize, profile.socketBufferSize,
+        hexKey, connectMs, source, onPayloadStarted = {}, onBytes = {}, onProgress = onProgress)
+
+    /**
+     * Coordinator entry point: one authenticated TCP v2 transfer with an explicit chunk size.
+     * [onPayloadStarted] runs after the socket connects and immediately before the first
+     * authenticated byte is written; [onBytes] reports plaintext bytes sent.
+     */
+    suspend fun sendAuthenticated(
+        ip: String,
+        port: Int,
+        type: Byte,
+        fileName: String?,
+        totalSize: Long,
+        chunkSize: Int,
+        hexKey: String,
+        source: () -> java.io.InputStream,
+        onPayloadStarted: () -> Unit,
+        onBytes: (Long) -> Unit,
+        connectMs: Int = 3_000
+    ) {
+        val buffer = if (chunkSize >= TransferProfile.ULTRA_FAST.chunkSize) TransferProfile.ULTRA_FAST.socketBufferSize
+            else TransferProfile.NORMAL.socketBufferSize
+        streamFrame(ip, port, type, fileName, totalSize, chunkSize, buffer, hexKey, connectMs, source,
+            onPayloadStarted, onBytes)
+    }
+
+    private suspend fun streamFrame(
+        ip:          String,
+        port:        Int,
+        type:        Byte,
+        fileName:    String?,
+        totalSize:   Long,
+        chunkSize:   Int,
+        socketBufferSize: Int,
+        hexKey:      String,
+        connectMs:   Int,
+        source:      () -> java.io.InputStream,
+        onPayloadStarted: () -> Unit,
+        onBytes:     (Long) -> Unit,
+        onProgress:  (Float, String) -> Unit = { _, _ -> }
     ) = withContext(Dispatchers.IO) {
         val rootKey = TcpFrameProtocol.rootKey(hexKey)
         val header = TcpFrameProtocol.Header(
             type        = type,
             direction   = TcpFrameProtocol.DIRECTION_ANDROID_TO_MAC,
             totalSize   = totalSize,
-            chunkSize   = profile.chunkSize,
+            chunkSize   = chunkSize,
             timestampMs = System.currentTimeMillis(),
             sessionId   = TcpFrameProtocol.newSessionId(),
             fileName    = fileName?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
@@ -213,18 +254,20 @@ object CrossivaSender {
 
         Socket().use { socket ->
             socket.tcpNoDelay = true // Disable Nagle's algorithm
-            socket.sendBufferSize = profile.socketBufferSize
-            socket.receiveBufferSize = profile.socketBufferSize
+            socket.sendBufferSize = socketBufferSize
+            socket.receiveBufferSize = socketBufferSize
             socket.connect(InetSocketAddress(ip, port), connectMs)
             traceTcp("stage=transfer connected=true keyAvailable=true sessionExists=true frameLength=${TcpFrameProtocol.FIXED_PREFIX_LENGTH + header.fileName.size + TcpFrameProtocol.MAC_LENGTH} sessionFingerprint=${java.security.MessageDigest.getInstance("SHA-256").digest(header.sessionId).take(8).joinToString("") { "%02x".format(it) }} responseExpected=false")
             socket.soTimeout = 30_000  // 30 s read/write timeout
 
-            val out = java.io.BufferedOutputStream(socket.getOutputStream(), profile.chunkSize)
+            val out = java.io.BufferedOutputStream(socket.getOutputStream(), chunkSize)
             var lastUpdate = System.currentTimeMillis()
             var lastSent = 0L
             try {
                 source().use { input ->
+                    onPayloadStarted()
                     TcpFrameProtocol.writeTransfer(out, rootKey, header, input, isActive = { isActive }) { sent ->
+                        onBytes(sent)
                         val now = System.currentTimeMillis()
                         val diff = now - lastUpdate
                         if (diff > 500) {

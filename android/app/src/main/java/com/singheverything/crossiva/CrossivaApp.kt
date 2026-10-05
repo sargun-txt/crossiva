@@ -40,6 +40,10 @@ class CrossivaApp : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        // Close any transfer the previous process left in flight (never auto-resumed).
+        runCatching { com.singheverything.crossiva.transfer.CrossivaTransfers.init(this) }
+            .onFailure { Log.e("Crossiva", "Transfer journal init failed: ${it.javaClass.simpleName}") }
+
         // Local-only mode must be able to start fully offline. Device identity is still
         // required for LAN/BLE sync, but Firebase/Auth are hybrid-only dependencies.
         try {

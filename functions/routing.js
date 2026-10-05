@@ -108,3 +108,39 @@ function wakeupMessage(token) {
 module.exports.resolveTokenRoute = resolveTokenRoute;
 module.exports.wakeupMessage = wakeupMessage;
 module.exports.TOKEN_MAX_AGE_MS = TOKEN_MAX_AGE_MS;
+
+const WAKE_REQUEST_FIELDS = ["pairingId", "sourceUid", "reason", "timestamp"];
+const WAKE_REASONS = ["transfer"];
+
+/**
+ * Validates a client-written wake request (Admin SDK bypasses rules, so
+ * re-check). A wake request can never carry content: any field beyond the
+ * fixed set is rejected.
+ * @param {Object} request wakeRequests document data
+ * @return {boolean} whether it is a well-formed, content-free wake request
+ */
+function isValidWakeRequest(request) {
+  if (!request || typeof request !== "object") return false;
+  const keys = Object.keys(request);
+  if (keys.length !== WAKE_REQUEST_FIELDS.length) return false;
+  if (!keys.every((k) => WAKE_REQUEST_FIELDS.includes(k))) return false;
+  if (!isShortString(request.pairingId, UID_MAX)) return false;
+  if (!isShortString(request.sourceUid, UID_MAX)) return false;
+  return WAKE_REASONS.includes(request.reason);
+}
+
+/**
+ * @param {string} token destination token
+ * @return {Object} content-free peer wake for a pending peer-to-peer transfer
+ */
+function peerWakeMessage(token) {
+  return {
+    token,
+    data: {type: "peer_wake"},
+    android: {priority: "high"},
+    apns: {payload: {aps: {"content-available": 1}}},
+  };
+}
+
+module.exports.isValidWakeRequest = isValidWakeRequest;
+module.exports.peerWakeMessage = peerWakeMessage;

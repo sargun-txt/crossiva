@@ -292,6 +292,9 @@ object MacPushReceiver {
                 // Mac is pre-pinging to get a fresh Android IP before starting a transfer.
                 // The ping_ack echoes this ping's messageId so the Mac accepts it only once.
                 scope.launch { sendPingAck(context, replyTo = msg.messageId) }
+                // A transfer from the Mac is imminent: make sure it holds fresh negotiated
+                // capabilities (authenticated setup, rate-limited, no wire change).
+                scope.launch { com.singheverything.crossiva.transfer.CrossivaTransfers.refreshNegotiation(context) }
             }
             else -> Log.w(TAG, "Rejected BLE push: unexpected type")
         }
